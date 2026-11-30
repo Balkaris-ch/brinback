@@ -51,7 +51,7 @@ namespace Brinback
     // compares it with the tag of the latest release.
     static class AppInfo
     {
-        public const string Version = "1.6.10";
+        public const string Version = "1.6.11";
         public const string Repo = "Balkaris-ch/brinback";
     }
 
@@ -1047,6 +1047,164 @@ namespace Brinback
         public static string NewId()
         {
             return Guid.NewGuid().ToString("N").Substring(0, 10);
+        }
+    }
+
+    // Started from inside the Claude desktop app (a Claude Code session running it, or a packaged
+    // app's process tree), Windows hands this process a private copy of %APPDATA%: everything it
+    // saves lands in %LOCALAPPDATA%\Packages\<app>\LocalCache\Roaming\Brinback instead. The copy
+    // Windows starts at sign-in reads the real folder and finds no groups. That is how groups
+    // "vanished" on 2026-11-26 and 2026-11-30.
+    //
+    // So Brinback never runs in such a view: it starts itself again through Task Scheduler (which
+    // starts it on the desktop, outside any app) and steps aside. And at every start it takes over
+    // groups an earlier copy left in a private copy, so none are ever stranded there.
+    static class Sandbox
+    {
+        public const string MovedFlag = "--moved-out";
+        static string Packages()
+        {
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Packages");
+        }
+
+        // The app folder whose private copy of %APPDATA% this process writes into, or null when it
+        // writes into the real one. A file written here shows up there when the view is private.
+        public static string PrivateView()
+        {
+            string probe = null;
+            try
+            {
+                Directory.CreateDirectory(Store.Dir);
+                string name = "where-am-i-" + Guid.NewGuid().ToString("N") + ".tmp";
+                probe = Path.Combine(Store.Dir, name);
+                File.WriteAllText(probe, "");
+                string pk = Packages();
+                if (!Directory.Exists(pk)) return null;
+                foreach (var p in Directory.GetDirectories(pk))
+                    if (File.Exists(Path.Combine(p, "LocalCache\\Roaming\\Brinback\\" + name))) return Path.GetFileName(p);
+                return null;
+            }
+            catch { return null; }
+            finally { if (probe != null) try { File.Delete(probe); } catch { } }
+        }
+
+        static object Get(object o, string p) { return o.GetType().InvokeMember(p, BindingFlags.GetProperty, null, o, null); }
+        static void Set(object o, string p, object v) { o.GetType().InvokeMember(p, BindingFlags.SetProperty, null, o, new[] { v }); }
+        static object Call(object o, string m, params object[] a) { return o.GetType().InvokeMember(m, BindingFlags.InvokeMethod, null, o, a); }
+
+        // Starts exe with args through a one-off Task Scheduler task as the signed-in user, on the
+        // desktop. The task is deleted right away; the process it started keeps running.
+        public static bool StartOutside(string exe, string args, out string why)
+        {
+            why = null;
+            string task = "Brinback start " + Guid.NewGuid().ToString("N").Substring(0, 8);
+            object folder = null;
+            try
+            {
+                var ts = Activator.CreateInstance(Type.GetTypeFromProgID("Schedule.Service"));
+                Call(ts, "Connect");
+                folder = Call(ts, "GetFolder", "\\");
+                var def = Call(ts, "NewTask", 0);
+                var settings = Get(def, "Settings");
+                Set(settings, "DisallowStartIfOnBatteries", false);
+                Set(settings, "StopIfGoingOnBatteries", false);
+                Set(settings, "ExecutionTimeLimit", "PT0S");
+                Set(settings, "Priority", 4);                       // normal, not the task default below normal
+                Set(Get(def, "Principal"), "LogonType", 3);          // the signed-in user, on the desktop
+                var action = Call(Get(def, "Actions"), "Create", 0);
+                Set(action, "Path", exe);
+                Set(action, "Arguments", args);
+                Set(action, "WorkingDirectory", Path.GetDirectoryName(exe));
+                var registered = Call(folder, "RegisterTaskDefinition", task, def, 6, null, null, 3, null);
+                Call(registered, "Run", new object[] { null });
+                Thread.Sleep(1500);                                  // let it start before the task goes
+                return true;
+            }
+            catch (Exception e)
+            {
+                var inner = e is TargetInvocationException && e.InnerException != null ? e.InnerException : e;
+                why = inner.Message;
+                return false;
+            }
+            finally { if (folder != null) try { Call(folder, "DeleteTask", task, 0); } catch { } }
+        }
+
+        // Groups left in private copies by earlier copies. Merged by id - nothing is ever dropped:
+        // the newer file wins where both have the same group. Ours is kept aside first, and the
+        // private file is renamed so it is taken over only once.
+        public static void TakeOverStrays()
+        {
+            string pk = Packages();
+            List<string> found;
+            try
+            {
+                if (!Directory.Exists(pk)) return;
+                found = Directory.GetDirectories(pk)
+                    .Select(p => Path.Combine(p, "LocalCache\\Roaming\\Brinback\\groups.json"))
+                    .Where(File.Exists).OrderBy(f => File.GetLastWriteTimeUtc(f)).ToList();
+            }
+            catch (Exception e) { Log.Write("store: could not look for groups in app folders - " + e.Message); return; }
+            if (found.Count == 0) return;
+
+            string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+            lock (Store.Gate)
+            {
+                if (Store.Blocked) return;
+                DateTime oursAt = File.Exists(Store.FilePath) ? File.GetLastWriteTimeUtc(Store.FilePath) : DateTime.MinValue;
+                if (File.Exists(Store.FilePath))
+                    try { File.Copy(Store.FilePath, Path.Combine(Store.Dir, "groups.before-takeover-" + stamp + ".json"), true); }
+                    catch (Exception e) { Log.Write("store: not taking over app-folder groups - could not keep ours aside: " + e.Message); return; }
+
+                foreach (var f in found)
+                {
+                    string app = Path.GetFileName(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(Path.GetDirectoryName(f)))));
+                    Data d;
+                    try { d = new JavaScriptSerializer().Deserialize<Data>(File.ReadAllText(f, Encoding.UTF8)); }
+                    catch (Exception e) { Log.Write("store: groups in " + app + " not readable - " + e.Message); continue; }
+                    if (d == null || d.Groups == null) continue;
+                    bool newer = File.GetLastWriteTimeUtc(f) > oursAt;
+                    int added = 0, replaced = 0;
+                    foreach (var g in d.Groups)
+                    {
+                        if (g == null || string.IsNullOrEmpty(g.Id)) continue;
+                        if (g.Slots == null) g.Slots = new List<Slot>();
+                        int i = Store.D.Groups.FindIndex(x => x.Id == g.Id);
+                        if (i < 0) { Store.D.Groups.Add(g); added++; }
+                        else if (newer) { Store.D.Groups[i] = g; replaced++; }
+                    }
+                    if (d.Dismissed != null) foreach (var s in d.Dismissed) if (!Store.D.Dismissed.Contains(s)) Store.D.Dismissed.Add(s);
+                    if (newer)
+                    {
+                        Store.D.AutoRestore = d.AutoRestore; Store.D.KeepSnaps = d.KeepSnaps;
+                        if (d.ClaudeHotkey != null) Store.D.ClaudeHotkey = d.ClaudeHotkey;
+                    }
+                    // Backups that only the private copy has come along too.
+                    try
+                    {
+                        string fb = Path.Combine(Path.GetDirectoryName(f), "backups");
+                        if (Directory.Exists(fb))
+                        {
+                            string ob = Path.Combine(Store.Dir, "backups");
+                            Directory.CreateDirectory(ob);
+                            foreach (var b in Directory.GetFiles(fb, "groups-*.json"))
+                            {
+                                string to = Path.Combine(ob, Path.GetFileName(b));
+                                if (!File.Exists(to)) File.Copy(b, to);
+                            }
+                        }
+                    }
+                    catch { }
+                    try
+                    {
+                        File.Move(f, Path.Combine(Path.GetDirectoryName(f), "groups.taken-over-" + stamp + ".json"));
+                        string lg = Path.Combine(Path.GetDirectoryName(f), "log.txt");
+                        if (File.Exists(lg)) File.Move(lg, Path.Combine(Path.GetDirectoryName(f), "log.taken-over-" + stamp + ".txt"));
+                    }
+                    catch (Exception e) { Log.Write("store: could not rename the groups in " + app + " - " + e.Message); }
+                    Log.Write("store: took over " + d.Groups.Count + " group(s) a copy had saved inside " + app + " (" + added + " new, " + replaced + " updated)");
+                }
+            }
+            Store.Save();
         }
     }
 
@@ -3198,6 +3356,18 @@ namespace Brinback
                 return;
             }
 
+            // Never run inside an app's private copy of AppData: what is saved there is lost to the
+            // copy Windows starts at sign-in (see Sandbox). Start again outside it and step aside.
+            bool moved = args.Any(a => a == Sandbox.MovedFlag);
+            string privateView = Sandbox.PrivateView();
+            string moveProblem = null;
+            if (privateView != null && !moved)
+            {
+                string exe = Process.GetCurrentProcess().MainModule.FileName;
+                var pass = args.Select(a => a.IndexOf(' ') >= 0 ? "\"" + a + "\"" : a).Concat(new[] { Sandbox.MovedFlag });
+                if (Sandbox.StartOutside(exe, string.Join(" ", pass), out moveProblem)) return;
+            }
+
             bool trayOnly = args.Any(a => string.Equals(a, "--tray", StringComparison.OrdinalIgnoreCase));
             bool created;
             var mutex = new Mutex(true, "Local\\Brinback.Single", out created);
@@ -3225,6 +3395,13 @@ namespace Brinback
             Legacy.BringGroups();
             bool firstRun = !File.Exists(Store.FilePath);
             Store.Load(TimeSpan.FromSeconds(trayOnly ? 30 : 5));
+            if (moved) Log.Write("start: came out of an app's private copy of AppData, so groups are saved where Windows finds them at sign-in");
+            if (privateView != null)
+                Log.Write("start: running inside " + privateView + "'s private copy of AppData" + (moveProblem != null ? " (could not start outside it: " + moveProblem + ")" : "") + " - groups saved now are not seen at sign-in");
+            else if (!Store.Blocked)
+            {
+                Sandbox.TakeOverStrays();
+            }
             if (firstRun) { try { Startup.Set(true); } catch { } Store.Save(); }
             Legacy.BringStartup();
             Startup.Ensure();

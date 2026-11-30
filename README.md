@@ -246,6 +246,12 @@ What is different on a Mac:
   (right after sign-in, a scanner or sync tool can hold it), Brinback waits for it, saves
   nothing meanwhile and says so, instead of starting with an empty list. Once a day the file is
   copied to `backups/`; the last 14 days are kept.
+- **One place for your groups, however it is started.** Started from inside another app (a
+  Claude Code session, for one), Windows can give Brinback that app's private copy of
+  `%APPDATA%`, and groups saved there would be missing at the next sign-in. Brinback notices,
+  starts itself again through Task Scheduler as a plain desktop app, and steps aside. At every
+  start it also takes over groups an earlier copy left in such a private copy, merged by group,
+  with your current file kept aside first.
 
 ## Uninstall
 
