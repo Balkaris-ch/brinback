@@ -331,6 +331,12 @@
   .sres .sr .t .meta { white-space: nowrap; }
   .sres .snip { color: var(--mute); font-size: 12px; margin-top: 3px; line-height: 1.4; }
   .sres mark { background: none; color: var(--signal); }
+  .sres .sub { font: 500 10px/1.3 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute-2); margin-top: 4px; }
+  .sres .sub .g { color: var(--paper); } .sres .sub .s { color: var(--mute); } .sres .sub .u { color: var(--amber); }
+  .sres .sub .old, i.age.old { color: var(--amber); }
+  i.age { font-style: normal; color: var(--mute-2); font-size: 11px; margin-left: 6px; }
+  .sres .sr.go { animation: go .6s ease-out; }
+  @keyframes go { 0% { background: rgba(37, 247, 22, .28); } 100% { background: var(--ink-3); } }
   .sres .sf { padding: 10px 16px; border-top: 1px solid var(--line); color: var(--mute-2); font-size: 12px; }
 
   /* ---------- organize sessions */
@@ -1083,6 +1089,7 @@ function renderDetail() {
         '<button class="btn" id="showPicked"' + (n ? "" : " disabled") + ' title="Bring them to the front and outline them on your screens for a moment">Show on screen</button>' +
         (n ? '<button class="btn ghost" id="clearPicked">Clear</button>' : '') +
         (!n && S.platform !== "mac" ? '<button class="btn" id="frontClaude" title="Every Claude window on top, minimized ones restored - also in the tray menu">All Claude to front</button>' + hotkeyChip() +
+          '<button class="btn" id="minClaude" title="Every Claude window minimized - also in the tray menu. All Claude to front brings them back.">Minimize all Claude</button>' +
           '<button class="btn" id="gatherAll" title="Every Claude window and every window of a saved group: small, stacked in one spot on the main screen, out of its snap group - a fresh start to arrange them again">Stack all on main</button>' +
           '<button class="btn" id="organize" title="Open Claude sessions in groups by what they are about, each group filling one screen - you see the plan first">Organize sessions</button>' : '') +
       '</div></div>' + arrangeBlock() +
@@ -1094,7 +1101,8 @@ function renderDetail() {
                        : '<span class="st u">not grouped</span>';
             return '<div class="wrow' + (on ? " on" : "") + '" data-wpick="' + w.h + '">' +
               '<span class="tick' + (on ? " on" : "") + '"></span>' +
-              '<span class="name">' + esc(w.title) + (w.min ? ' <i>minimized</i>' : '') + '</span>' +
+              '<span class="name">' + esc(w.title) + (w.min ? ' <i>minimized</i>' : '') +
+                (w.active ? '<i class="age' + (isOld(w.active) ? ' old' : '') + '">' + esc(ago(w.active)) + '</i>' : '') + '</span>' +
               '<span class="meta">' + esc(monName(w.mon)) + '</span>' + said +
               '<button class="x fr" data-front="' + w.h + '" title="Bring to front">' + ICON_FRONT + '</button></div>';
           }).join("") + '</div>'
@@ -1321,6 +1329,18 @@ function hl(text, q) {
   for (const [a, b] of marks) { if (a < at) continue; out += esc(t.slice(at, a)) + "<mark>" + esc(t.slice(a, b)) + "</mark>"; at = b; }
   return out + esc(t.slice(at));
 }
+// When a Claude session was last used, from the Claude app's own record of it.
+function ago(ms) {
+  if (!ms) return "";
+  const m = (Date.now() - ms) / 60000;
+  if (m < 2) return "active now";
+  if (m < 60) return "active " + Math.round(m) + " min ago";
+  const h = m / 60;
+  if (h < 24) return "active " + Math.round(h) + " h ago";
+  const d = Math.round(h / 24);
+  return d < 14 ? "active " + d + (d === 1 ? " day ago" : " days ago") : "active " + Math.round(d / 7) + " weeks ago";
+}
+const isOld = ms => !!ms && Date.now() - ms > 7 * 864e5;      // a week untouched: maybe not needed any more
 function searchRows() {
   if (!query) return [];
   const rank = w => { const t = (w.title || "").toLowerCase(); return t === query ? 0 : t.startsWith(query) ? 1 : 2; };
@@ -1338,17 +1358,31 @@ function renderSearch() {
   const rows = searchRows();
   if (sSel >= rows.length) sSel = Math.max(0, rows.length - 1);
   const reading = sData && sData.q === query && sData.reading;
+  const mem = membership(), snaps = snapGroups();
+  const sub = h => {
+    const w = winByH(h); if (!w) return "";
+    const st = statusOf(w, mem, snaps);
+    const grp = st.k === "g" ? '<span class="g">' + esc(st.groups.map(x => x.name).join(" / ")) + '</span>'
+              : st.k === "s" ? '<span class="s">snap group &middot; not saved</span>' : '<span class="u">not grouped</span>';
+    return '<div class="sub">' + grp + (w.active ? ' &middot; <span' + (isOld(w.active) ? ' class="old"' : '') + '>' + esc(ago(w.active)) + '</span>' : '') + '</div>';
+  };
   const foot = query.length < 2 ? "Type one more letter to search what sessions are about."
              : reading ? "Reading what was said in your sessions … " + sData.read + " of " + sData.total + " - more results as they come in."
              : !rows.length ? "No window is called that, and no open Claude session talks about it." : "";
   setHTML(el, (rows.length ? '<div class="sh cap">' + plural(rows.length, "match", "matches") + ' &middot; click or Enter brings it to the front</div>' : '') +
     rows.map((r, i) => '<div class="sr' + (i === sSel ? " on" : "") + '" data-sh="' + r.h + '"><div class="t"><span>' + hl(r.title, query) + '</span>' +
-      '<span class="meta">' + esc(r.why) + ' &middot; ' + esc(monName((winByH(r.h) || {}).mon)) + '</span></div>' +
+      '<span class="meta">' + esc(r.why) + ' &middot; ' + esc(monName((winByH(r.h) || {}).mon)) + '</span></div>' + sub(r.h) +
       (r.snippet ? '<div class="snip">' + hl(r.snippet, query) + '</div>' : '') + '</div>').join("") +
     (foot ? '<div class="sf">' + esc(foot) + '</div>' : ''));
   el.classList.add("show");
 }
-function frontFromSearch(h) { if (h) run("frontWindow", { handle: h }); }
+// Brings it forward with a green frame closing in on it on the real screen; the row flashes here.
+function frontFromSearch(h) {
+  if (!h) return;
+  const row = $('#sres [data-sh="' + CSS.escape(h) + '"]');
+  if (row) { row.classList.remove("go"); void row.offsetWidth; row.classList.add("go"); }
+  run("frontWindow", { handle: h, pulse: true }, true);
+}
 $("#sres").addEventListener("mousedown", e => e.preventDefault());        // keeps the box open and focused
 $("#sres").addEventListener("click", e => { const r = e.target.closest("[data-sh]"); if (r) frontFromSearch(r.getAttribute("data-sh")); });
 $("#search").addEventListener("input", e => {
@@ -1519,6 +1553,7 @@ $("#detail").addEventListener("click", async e => {
   if (id === "showPicked") run("overlayHandles", { handles: [...picked], label: "Picked" });
   if (id === "frontPicked") run("frontHandles", { handles: [...picked] });
   if (id === "frontClaude") run("frontClaude");
+  if (id === "minClaude") run("minimizeClaude");
   if (id === "organize") openOrganize();
   if (id === "gatherAll" && await confirmBox("Stack all on the main screen?",
       "Every Claude window and every window of a saved group goes to the main screen: small, all in one spot, out of its snap group, so each is easy to drag. Your saved groups are not changed.",

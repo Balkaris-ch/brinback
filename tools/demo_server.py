@@ -4,7 +4,7 @@ project ever shows anyone's actual window titles.  python tools/demo_server.py  
 Six screens like a real desk: two on top, three across, a tall portrait one on the right. The
 Left screen holds two layouts at once - a 2x2 group with a 3-column group stacked in front of it -
 because that is the case the map has to make readable."""
-import http.server, json, pathlib, sys
+import http.server, json, pathlib, sys, time
 
 UI_FILE = pathlib.Path(__file__).resolve().parent.parent / "src" / "ui" / "index.html"
 
@@ -45,6 +45,10 @@ ops = [win(t, 4, *H2[k], z=14 + k) for k, t in enumerate(["Support inbox", "Bill
 # Far right: a tall column of two
 tall = [win("Daily log", 5, 0, 0, 1, .5, 16, snapped=False), win("Scratchpad", 5, 0, .5, 1, .5, 17, snapped=False)]
 
+# When each made-up session was last used: a few hours apart, the last ones weeks ago.
+for k, w in enumerate(W):
+    if w["claude"]: w["active"] = int((time.time() - k * k * 2400) * 1000)
+
 def slots(ws, missing=(), shape=Q, mon=None, layout=True):
     out = []
     for k, w in enumerate(ws):
@@ -77,7 +81,7 @@ ARRANGE = {
   "4": [dict(id="grid", name="Grid 2 x 2", boxes=[[0,0,.5,.5],[.5,0,.5,.5],[0,.5,.5,.5],[.5,.5,.5,.5]]), dict(id="columns", name="Four columns", boxes=[[0,0,.25,1],[.25,0,.25,1],[.5,0,.25,1],[.75,0,.25,1]]),
         dict(id="halfThree", name="Half and three stacked", boxes=[[0,0,.5,1],[.5,0,.5,T],[.5,T,.5,T],[.5,TT,.5,T]])],
 }
-STATE = dict(monitors=M, arrange=ARRANGE, windows=W, groups=G, detected=D, detectedAll=D, claudeFound=True, version="1.6.13", platform="windows",
+STATE = dict(monitors=M, arrange=ARRANGE, windows=W, groups=G, detected=D, detectedAll=D, claudeFound=True, version="1.6.14", platform="windows",
              update=dict(version="1.7.0", working=False, error=None) if "--update" in sys.argv else None,   # shows the Update button
             
              settings=dict(autoRestore=True, startWithWindows=True, keepSnaps=False, hotkey="Ctrl+Alt+Shift+C", hotkeyProblem=None))

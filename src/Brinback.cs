@@ -52,7 +52,7 @@ namespace Brinback
     // compares it with the tag of the latest release.
     static class AppInfo
     {
-        public const string Version = "1.6.13";
+        public const string Version = "1.6.14";
         public const string Repo = "Balkaris-ch/brinback";
     }
 
@@ -982,6 +982,18 @@ namespace Brinback
             return Path.Combine(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude"), "projects");
         }
 
+        // When each open Claude window's session was last used (ms since 1970), where known.
+        public static Dictionary<long, long> Active(List<Win> open)
+        {
+            var res = new Dictionary<long, long>();
+            foreach (var x in OpenSessions(open))
+            {
+                if (x.Value == null) continue;
+                lock (gate) { Doc d; if (docs.TryGetValue(x.Value, out d) && d.Active > 0) res[x.Key.Handle] = d.Active; }
+            }
+            return res;
+        }
+
         // Open Claude windows, each with the session it shows (by its title), or null.
         public static List<KeyValuePair<Win, string>> OpenSessions(List<Win> open)
         {
@@ -1190,7 +1202,7 @@ namespace Brinback
         {
             int a = Math.Max(0, i - 70), b = Math.Min(raw.Length, i + n + 110);
             string s = Regex.Replace(raw.ToString(a, b - a), @"\s+", " ").Trim();
-            return (a > 0 ? "â€¦" : "") + s + (b < raw.Length ? "â€¦" : "");
+            return (a > 0 ? "\u2026" : "") + s + (b < raw.Length ? "\u2026" : "");
         }
 
         // Claude sessions whose conversation, earlier names or project folder mention q. The title
@@ -1235,7 +1247,7 @@ namespace Brinback
 
         static readonly HashSet<string> Stop = new HashSet<string>((
             "the and for that this with you are was have not but can what all from they will would there their one about just like into out then them some when your yes also more its could should been were has had did does dont don't i'm i've let's lets make made need want get got see now how why which who our use using used here only very much any each other than too may might new over well still even back way sure okay thing things really know think going right done work file files line lines code run test tests time first last same both after before because where while those these him her she his him also into onto via etc says said tell told look looks looked find found keep kept give gave take took call called show shows shown put let try tried ask asked set sets add added next now today yesterday tomorrow please thanks thank good great fine yeah yep nope maybe already again always never every something anything nothing everything someone part parts step steps way ways case one two three four five six seven eight nine ten " +
-            "und der die das ist nicht ich mit fÃ¼r auf ein eine einen den dem des sich auch wir sie es zu von im am an als wie oder aber noch nur sind war hat haben kann wird werden bei aus nach mehr schon dann wenn doch mal hier jetzt").Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries));
+            "und der die das ist nicht ich mit f\u00fcr auf ein eine einen den dem des sich auch wir sie es zu von im am an als wie oder aber noch nur sind war hat haben kann wird werden bei aus nach mehr schon dann wenn doch mal hier jetzt").Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries));
         static readonly Regex WordRx = new Regex(@"\p{L}[\p{L}\p{N}]{2,29}", RegexOptions.Compiled);
 
         static Dictionary<string, double> Terms(string low, string title, string folder)
@@ -1346,7 +1358,7 @@ namespace Brinback
                     double v; sum.TryGetValue(kv.Key, out v); sum[kv.Key] = v + kv.Value;
                 }
                 var top = sum.OrderByDescending(kv => kv.Value).Take(2).Select(kv => Cap(kv.Key)).ToList();
-                string name = top.Count > 0 ? string.Join(" Â· ", top)
+                string name = top.Count > 0 ? string.Join(" \u00b7 ", top)
                             : main.Folder != "" ? main.Folder : UiFont.Plain(main.W.Title);
                 if (name.Length > 40) name = name.Substring(0, 40).Trim();
                 string baseName = name;
@@ -2330,6 +2342,28 @@ namespace Brinback
             return wins.Count;
         }
 
+        // Draws the pulse round a window once it has settled (a minimized one first has to come back).
+        public static void Pulse(long handle)
+        {
+            var h = new IntPtr(handle);
+            for (int i = 0; i < 12 && N.IsIconic(h); i++) Thread.Sleep(50);
+            Thread.Sleep(N.IsIconic(h) ? 0 : 120);
+            N.RECT v;
+            if (N.DwmGetWindowAttribute(h, 9, out v, Marshal.SizeOf(typeof(N.RECT))) != 0 && !N.GetWindowRect(h, out v)) return;
+            var r = Rectangle.FromLTRB(v.L, v.T, v.R, v.B);
+            App.OnUi(() => { try { global::Brinback.Pulse.Around(r); } catch (Exception e) { Log.Write("pulse: " + e.Message); } });
+        }
+
+        // Every Claude window minimized, in one go. All Claude to front brings them back.
+        public static string MinimizeClaude()
+        {
+            var wins = Desk.List(Desk.Monitors()).Where(w => w.IsClaude && !w.Min).ToList();
+            if (wins.Count == 0) return "No Claude window is open, or all of them are minimized already.";
+            foreach (var w in wins) N.ShowWindow(new IntPtr(w.Handle), 7);     // SW_SHOWMINNOACTIVE: nothing else jumps forward
+            Log.Write("minimize: " + wins.Count + " Claude window(s)");
+            return (wins.Count == 1 ? "1 Claude window" : wins.Count + " Claude windows") + " minimized. All Claude to front brings them back.";
+        }
+
         // A saved group's windows on top. Minimized ones are restored - and that is where a
         // Windows snap group is lost: minimized and restored one by one, its windows come back
         // snapped in place, but Windows no longer lists them as a Group in the taskbar or Alt+Tab.
@@ -2580,6 +2614,67 @@ namespace Brinback
         }
     }
 
+    // A window just brought forward from search: a green frame closes in on it from a little
+    // outside and fades, so the eye finds it on whichever screen it is. Clicks go through.
+    class Pulse : Form
+    {
+        static readonly Color Signal = Color.FromArgb(37, 247, 22);
+        const int Reach = 56, Ms = 650;
+        readonly Stopwatch clock = Stopwatch.StartNew();
+        readonly System.Windows.Forms.Timer tick = new System.Windows.Forms.Timer { Interval = 15 };
+
+        public static void Around(Rectangle r)
+        {
+            if (r.Width < 40 || r.Height < 40) return;
+            var f = new Pulse(r);
+            f.Show();
+        }
+
+        Pulse(Rectangle r)
+        {
+            FormBorderStyle = FormBorderStyle.None;
+            ShowInTaskbar = false;
+            TopMost = true;
+            StartPosition = FormStartPosition.Manual;
+            Bounds = Rectangle.Inflate(r, Reach, Reach);
+            DoubleBuffered = true;
+            BackColor = Color.FromArgb(255, 0, 255);
+            TransparencyKey = BackColor;
+            Opacity = 0.99;
+            tick.Tick += delegate
+            {
+                if (clock.ElapsedMilliseconds >= Ms) { tick.Stop(); Close(); Dispose(); return; }
+                double t = clock.ElapsedMilliseconds / (double)Ms;
+                Opacity = t < 0.55 ? 0.99 : Math.Max(0.01, 0.99 * (1 - (t - 0.55) / 0.45));
+                Invalidate();
+            };
+            tick.Start();
+        }
+
+        protected override bool ShowWithoutActivation { get { return true; } }
+
+        protected override CreateParams CreateParams
+        {
+            get
+            {
+                var cp = base.CreateParams;
+                cp.ExStyle |= 0x80 | 0x08000000 | 0x20;     // tool window, never activated, click-through
+                return cp;
+            }
+        }
+
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            double t = Math.Min(1.0, clock.ElapsedMilliseconds / (double)Ms);
+            double ease = 1 - Math.Pow(1 - Math.Min(1.0, t / 0.6), 3);         // fast in, settles on the edge
+            int inset = (int)Math.Round(Reach * ease);
+            float w = (float)(8 - 4 * ease);
+            var r = ClientRectangle;
+            using (var pen = new Pen(Signal, w))
+                e.Graphics.DrawRectangle(pen, inset + w / 2, inset + w / 2, r.Width - 2 * inset - w, r.Height - 2 * inset - w);
+        }
+    }
+
     static class UiFont
     {
         static string display, mono;
@@ -2814,6 +2909,7 @@ namespace Brinback
             var mons = Desk.Monitors();
             var wins = Desk.List(mons);
             var titles = Claude.Titles();
+            var active = Topics.Active(wins);
             var res = O();
 
             res["monitors"] = mons.Select(m => (object)new Dictionary<string, object> {
@@ -2823,7 +2919,8 @@ namespace Brinback
                 { "h", w.Handle.ToString() }, { "title", w.Title }, { "process", w.Process }, { "claude", w.IsClaude },
                 { "x", w.X }, { "y", w.Y }, { "w", w.W }, { "h2", w.H },
                 { "vx", w.VX }, { "vy", w.VY }, { "vw", w.VW }, { "vh", w.VH },
-                { "min", w.Min }, { "max", w.Max }, { "z", w.Z }, { "mon", w.Mon }, { "snapped", w.Snapped } }).ToList();
+                { "min", w.Min }, { "max", w.Max }, { "z", w.Z }, { "mon", w.Mon }, { "snapped", w.Snapped },
+                { "active", active.ContainsKey(w.Handle) ? (object)active[w.Handle] : null } }).ToList();
 
             var groups = new List<object>();
             var savedSets = new List<KeyValuePair<string, HashSet<long>>>();
@@ -3059,6 +3156,7 @@ namespace Brinback
                     var w = Desk.List(Desk.Monitors()).FirstOrDefault(x => x.Handle.ToString() == S(b, "handle"));
                     if (w == null) return Fail(404, "That window is not open any more.");
                     Front.Bring(new List<Win> { w });
+                    if (B(b, "pulse")) Front.Pulse(w.Handle);
                     return Ok(UiFont.Plain(w.Title) + " brought to the front.");
                 }
                 case "arrange":
@@ -3085,6 +3183,8 @@ namespace Brinback
                 }
                 case "frontClaude":
                     return Ok(Front.AllClaude());
+                case "minimizeClaude":
+                    return Ok(Front.MinimizeClaude());
                 case "search":
                     return Resp.Json(200, Topics.Search(S(b, "q")));
                 case "organizePlan":
@@ -3742,6 +3842,9 @@ namespace Brinback
                 });
             };
             menu.Items.Add(claude);
+            var minimize = new ToolStripMenuItem("Minimize all Claude");
+            minimize.Click += delegate { ThreadPool.QueueUserWorkItem(delegate { try { Front.MinimizeClaude(); } catch (Exception e) { Log.Write("minimize: " + e.Message); } }); };
+            menu.Items.Add(minimize);
             var gather = new ToolStripMenuItem("Stack all on main screen, unsnapped");
             gather.Click += delegate
             {

@@ -70,14 +70,18 @@ other app's windows too.
   and forms a saved snap layout again if one of its windows was minimized. Click the shortcut
   next to the button to change it (Backspace turns it off). Not plain Ctrl+Alt+letter by default:
   on Swiss and German keyboards that is AltGr, which types characters.
+- **Minimize all Claude.** Every Claude window out of the way in one click, in the window or the
+  tray menu. *All Claude to front* brings them back.
 - **Stack all on main.** A fresh start when the screens changed under you (a new graphics
   driver, a new monitor): every Claude window and every window of a saved group goes to the main
   screen, small and stacked in one spot, out of its snap group, so each is easy to drag where it
   belongs. Saved groups stay as they are. In the window and the tray menu.
 - **Search by name or by topic.** Results come as you type, upper or lower case alike: windows
   whose name has it, then Claude sessions that talk about it - type a client or "pitch deck" and
-  every session where that came up is listed, with the line where it was said last. A click or
-  Enter brings it to the front. Brinback reads what was typed and answered in each open session
+  every session where that came up is listed, with the line where it was said last. Each result
+  says which group it is in (or that it is in none) and when the session was last used - a week
+  untouched shows in amber, likely one to close. A click or Enter brings it to the front, and a green
+  frame closes in on it on the screen it is on, so the eye finds it. Brinback reads what was typed and answered in each open session
   from the Claude app's own files on your computer, in the background, keeping it in memory only:
   no tool output, nothing written anywhere, nothing sent anywhere.
 - **Organize sessions.** Groups your open Claude sessions by what they are about - what was said
