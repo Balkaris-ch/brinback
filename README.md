@@ -92,7 +92,19 @@ other app's windows too.
   main session (the one with the most in it) on half with two stacked beside it, four in a grid.
   Untick screens you want to keep free (remembered for next time); the groups go round the rest,
   the most recently used on top. They are saved as ordinary groups, so rename or change them
-  after.
+  after; the next Organize replaces the groups the last one made.
+- **Organize by your own areas.** Say which sessions belong together and which screens they get:
+  an *area* has a name, the words or project folders that mark its sessions, and its screens.
+  An area's sessions are spread over its screens; everything that fits no area is an *extra*,
+  packed four to a screen on the screens you give the extras. The areas are kept, so the next
+  Organize is one click.
+- **Or tell it in words.** Type a sentence in Organize sessions - "client work on the two left
+  screens, the website on Main, everything else packed on Top right, nothing on the small one" -
+  and Claude turns it into those areas, shown before anything moves. This runs through the Claude
+  Code program already on your computer and your own Claude sign-in: Brinback holds no key and
+  no account. Claude is sent your sentence, your screens and one line per open session (name,
+  project, what it did last) - not the conversations - and runs with no tools. Without Claude
+  Code the box is not there and the areas still work by hand. Windows only for now.
 - **Bring to front, minimize.** Bring a group's windows on top of everything without moving
   them - the quick answer to two groups stacked on one screen - or minimize them all.
   Double-click any window on the map to bring just that one to the front.

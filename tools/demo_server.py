@@ -81,10 +81,12 @@ ARRANGE = {
   "4": [dict(id="grid", name="Grid 2 x 2", boxes=[[0,0,.5,.5],[.5,0,.5,.5],[0,.5,.5,.5],[.5,.5,.5,.5]]), dict(id="columns", name="Four columns", boxes=[[0,0,.25,1],[.25,0,.25,1],[.5,0,.25,1],[.75,0,.25,1]]),
         dict(id="halfThree", name="Half and three stacked", boxes=[[0,0,.5,1],[.5,0,.5,T],[.5,T,.5,T],[.5,TT,.5,T]])],
 }
-STATE = dict(monitors=M, arrange=ARRANGE, windows=W, groups=G, detected=D, detectedAll=D, claudeFound=True, version="1.6.15", platform="windows",
+STATE = dict(monitors=M, arrange=ARRANGE, windows=W, groups=G, detected=D, detectedAll=D, claudeFound=True, version="1.7.0", platform="windows",
              update=dict(version="1.7.0", working=False, error=None) if "--update" in sys.argv else None,   # shows the Update button
             
              settings=dict(autoRestore=True, startWithWindows=True, keepSnaps=False, hotkey="Ctrl+Alt+Shift+C", hotkeyProblem=None))
+
+RULES = {}   # Organize sessions: the areas set in the window, kept while the demo runs
 
 class H(http.server.BaseHTTPRequestHandler):
     def send(self, code, body, ct):
@@ -112,10 +114,44 @@ class H(http.server.BaseHTTPRequestHandler):
                     "Onboarding docs": ("First two onboarding pages written", None)}
             about = {w["h"]: dict(status=st, needs=nd, cat="blocked" if nd else "completed", last=None) for w in W for t, (st, nd) in last.items() if w["title"] == t}
             return self.send(200, json.dumps(dict(results=res, about=about, reading=False, read=12, total=12)), "application/json")
+        if op == "setRules":
+            RULES.clear(); RULES.update(body.get("rules") or {})
+            return self.send(200, json.dumps(dict(ok=True)), "application/json")
+        if op == "organizeAsk":   # what Claude would make of the sentence, made up
+            RULES.clear(); RULES.update(dict(said=body.get("say"), extras=["Top right"], areas=[
+                dict(name="Website", screens=["Left", "Top left"], folders=[], words=["website", "design"], sessions=["Copy review", "Analytics"]),
+                dict(name="Pitch", screens=["Main"], folders=[], words=["pitch", "market"], sessions=["Interview notes", "Competitor map"])]))
+            return self.send(200, json.dumps(dict(rules=RULES, skip=["Far right"], note="")), "application/json")
         if op == "organizePlan":
             skip = set(body.get("skip") or [])
             use = [m for m in sorted(M, key=lambda m: (not m["primary"], m["x"])) if m["name"] not in skip]
-            if not use: return self.send(200, json.dumps(dict(problem="Every screen is left out - tick at least one.", screens=M)), "application/json")
+            rules = dict(areas=RULES.get("areas") or [], extras=RULES.get("extras") or [], said=RULES.get("said"))
+            base = dict(screens=M, rules=rules, ask=True, folders=["website", "research"])
+            if not use: return self.send(200, json.dumps(dict(base, problem="Every screen is left out - tick at least one.")), "application/json")
+            if rules["areas"]:   # by areas: a session belongs where it was put, or where a word of the area is in its name
+                names = {m["name"]: m for m in use}
+                cl = [w for w in W if w["claude"]]
+                def fits(w, a): return w["title"] in a["sessions"] or any(x.lower() in w["title"].lower() for x in a["words"] + [a["name"]])
+                groups, left, taken = [], list(cl), set()
+                shape = {1: "full", 2: "halves", 3: "halfTwo", 4: "grid"}
+                def lay(ws, scr, area, tight):
+                    n = len(ws)
+                    if not n: return
+                    g = max(1, (n + 3) // 4 if tight else max((n + 3) // 4, min(len(scr), n // 2)))
+                    at = 0
+                    for k in range(g):
+                        size = n // g + (1 if k < n % g else 0); part = ws[at:at + size]; at += size
+                        m = scr[k % len(scr)]
+                        groups.append(dict(name=area + ("" if k == 0 else " %d" % (k + 1)), area=area, layout=shape[len(part)], mon=m["i"], monName=m["name"],
+                                           handles=[w["h"] for w in part], titles=[w["title"] for w in part]))
+                for a in rules["areas"]:
+                    mine = [w for w in left if fits(w, a)]; left = [w for w in left if w not in mine]
+                    scr = [names[s] for s in a["screens"] if s in names]
+                    if not scr: left += mine; continue
+                    taken |= {m["i"] for m in scr}; lay(mine, scr, a["name"], False)
+                ex = [names[s] for s in rules["extras"] if s in names] or [m for m in use if m["i"] not in taken] or use
+                lay(left, ex, "Extras", True)
+                return self.send(200, json.dumps(dict(base, groups=groups)), "application/json")
             sets = [(["Website redesign", "Design system", "Copy review", "Analytics"], "Website · Design", "grid"),
                     (["Market research", "Pitch outline", "Interview notes"], "Pitch · Market", "halfTwo"),
                     (["API refactor", "Release notes"], "Release · API", "halves"),
@@ -123,7 +159,7 @@ class H(http.server.BaseHTTPRequestHandler):
             byt = {w["title"]: w for w in W}
             groups = [dict(name=n, layout=l, mon=use[k % len(use)]["i"], monName=use[k % len(use)]["name"],
                            handles=[byt[t]["h"] for t in ts], titles=ts) for k, (ts, n, l) in enumerate(sets)]
-            return self.send(200, json.dumps(dict(groups=groups, screens=M)), "application/json")
+            return self.send(200, json.dumps(dict(base, groups=groups)), "application/json")
         return self.send(200, json.dumps(dict(ok=True, message="Demo - nothing moved.")), "application/json")
     def log_message(self, *a): pass
 

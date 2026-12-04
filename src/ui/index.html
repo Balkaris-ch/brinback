@@ -350,6 +350,28 @@
   .orglist { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; margin: 8px 0 22px; }
   .orgg { border: 1px solid var(--line-2); padding: 12px; display: grid; grid-template-columns: 64px 1fr; gap: 12px; }
   .orgg svg { width: 64px; height: auto; }
+  .orgg.ex { border-style: dashed; }
+  .orgask { display: flex; gap: 10px; align-items: stretch; margin-top: 14px; }
+  .orgask textarea { flex: 1; resize: vertical; min-height: 54px; background: var(--ink); color: var(--paper); border: 1px solid var(--line-3); padding: 10px 12px; font: inherit; font-size: 13px; line-height: 1.4; }
+  .orgask textarea:focus { outline: none; border-color: var(--signal); }
+  .orgnote { color: var(--mute-2); font-size: 12px; line-height: 1.45; margin: 8px 0 4px; }
+  .orgnote.warn, .orgwarn { color: var(--amber); } .orgnote.ok { color: var(--signal); }
+  .orgnote code { display: block; margin-top: 6px; padding: 8px 10px; background: var(--ink); border: 1px solid var(--line-2); color: var(--paper); font: 12px var(--mono); user-select: all; word-break: break-all; }
+  .orga { margin: 12px 0 4px; border-top: 1px solid var(--line); padding-top: 12px; }
+  .orgr { display: grid; grid-template-columns: 150px 1fr; gap: 8px 10px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); position: relative; }
+  .orgr input { background: var(--ink); color: var(--paper); border: 1px solid var(--line-2); padding: 7px 9px; font: inherit; font-size: 13px; min-width: 0; }
+  .orgr input:focus { outline: none; border-color: var(--signal); }
+  .orgr .aw { margin-right: 30px; }
+  .orgr .orgcs { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; }
+  .orgr .orgp, .orgr.ex i { color: var(--mute-2); font-style: normal; font-size: 11.5px; }
+  .orgr .orgp { grid-column: 1 / -1; }
+  .orgr.ex b { font-weight: 500; font-size: 13px; }
+  .orgc { background: none; border: 1px solid var(--line-2); color: var(--mute); padding: 4px 10px; font: 500 10.5px/1.4 var(--mono); letter-spacing: .08em; text-transform: uppercase; cursor: pointer; }
+  .orgc:hover { color: var(--paper); border-color: var(--line-3); }
+  .orgc.on { background: var(--signal); border-color: var(--signal); color: var(--ink); }
+  .orgx { position: absolute; right: 0; top: 10px; background: none; border: 0; color: var(--mute-2); font-size: 18px; line-height: 1; cursor: pointer; padding: 4px 6px; }
+  .orgx:hover { color: #ff6b5b; }
+  .orgb { display: flex; gap: 6px; margin: 8px 0 0 -12px; }
   .orgg rect { fill: #3a3a3f; }
   .orgg rect.first { fill: var(--signal); }
   .orgg text { font: 600 9px var(--mono); fill: var(--mute); }
@@ -1252,52 +1274,131 @@ $("#zoom").addEventListener("click", e => {
   zoomAll = b.dataset.z === "all"; localStorage.setItem("wg.zoomAll", zoomAll ? "1" : "0"); render();
 });
 // ------------------------------------------------------------------ organize sessions
-// The server proposes groups of two to four sessions that belong together, each filling one
-// screen; screens left out here (remembered) get none. Nothing moves until "Make these groups".
+// Two ways. With no areas set, the server proposes groups of two to four sessions that belong
+// together. With areas - set here by hand, or told in a sentence that Claude turns into areas -
+// each area's sessions go on that area's screens and everything else is packed tight as extras.
+// Screens left out here (remembered) get none. Nothing moves until "Make these groups".
 function openOrganize() {
   const v = document.createElement("div");
   v.className = "veil";
-  v.innerHTML = '<div class="modal org"><div class="dtitle" style="font-size:22px">Organize sessions</div><div id="orgBody"><p>Looking at your sessions …</p></div>' +
+  v.innerHTML = '<div class="modal org"><div class="dtitle" style="font-size:22px">Organize sessions</div><div id="orgAsk"></div><div id="orgBody"><p>Looking at your sessions …</p></div>' +
     '<div class="row2"><button class="btn ghost" data-a="0">Cancel</button><button class="btn primary" data-a="1" disabled>Make these groups</button></div></div>';
   document.body.appendChild(v);
-  const body = v.querySelector("#orgBody"), go = v.querySelector('[data-a="1"]');
+  const body = v.querySelector("#orgBody"), askEl = v.querySelector("#orgAsk"), go = v.querySelector('[data-a="1"]');
   let skip; try { skip = new Set(JSON.parse(localStorage.getItem("wg.orgSkip") || "[]")); } catch (e) { skip = new Set(); }
-  let plan = null, closed = false, seq = 0;
+  let plan = null, closed = false, seq = 0, rules = { areas: [], extras: [], said: null }, folders = [], askShown = false, asking = false;
   const close = () => { closed = true; v.remove(); };
   const shapeOf = g => ((S.arrange || {})[g.handles.length] || []).find(s => s.id === g.layout);
+  const saveSkip = () => { try { localStorage.setItem("wg.orgSkip", JSON.stringify([...skip])); } catch (err) { } };
+  // The box to say it in words: there once Claude Code is found on this computer.
+  function showAsk(found) {
+    if (askShown) return; askShown = true;
+    askEl.innerHTML = found
+      ? '<div class="orgask"><textarea id="orgSay" rows="2" placeholder="Tell it how, in your own words - which sessions belong together and which screens they get. For example: client work on the two left screens, the website on Main, everything else packed on Top right, nothing on the small screen."></textarea>' +
+        '<button class="btn" data-a="ask">Set it up</button></div>' +
+        '<div class="orgnote" id="orgAskNote">Claude turns your sentence into the areas below, through Claude Code on this computer and your own Claude sign-in. It is sent your sentence and one line per open session (name, project, what it did last) - not the conversations.</div>'
+      : '<div class="orgnote">To set this up by saying it in words, Claude Code has to be on this computer. The areas below work without it.</div>';
+    if (found && rules.said) v.querySelector("#orgSay").value = rules.said;
+  }
   async function refresh() {
     const my = ++seq;
     let j;
     try { j = await act("organizePlan", { skip: [...skip] }); } catch (e) { if (!closed) body.innerHTML = '<p>' + esc(e.message) + '</p>'; return; }
     if (closed || my !== seq) return;
-    const screens = '<div class="orgscr"><span class="cap">Screens to use</span>' + (j.screens || []).map(s =>
+    if (j.rules) rules = j.rules;
+    folders = j.folders || folders;
+    if (j.ask !== undefined) showAsk(j.ask);
+    const all = j.screens || [];
+    const screens = '<div class="orgscr"><span class="cap">Screens to use</span>' + all.map(s =>
       '<label><input type="checkbox" data-scr="' + esc(s.name) + '"' + (skip.has(s.name) ? '' : ' checked') + '>' + esc(s.name) +
       ' <i>' + s.w + '&times;' + s.h + (s.primary ? ' &middot; main' : '') + '</i></label>').join("") + '</div>';
+    const chips = (sel, attr) => all.filter(s => !skip.has(s.name)).map(s =>
+      '<button class="orgc' + (sel.indexOf(s.name) >= 0 ? ' on' : '') + '" ' + attr + ' data-s="' + esc(s.name) + '">' + esc(s.name) + '</button>').join("");
+    const areas = '<div class="orga"><div class="cap">Areas' + (rules.areas.length ? '' : ' &middot; none yet, so sessions are grouped by what belongs together') + '</div>' +
+      rules.areas.map((a, i) =>
+        '<div class="orgr"><input class="an" data-an="' + i + '" value="' + esc(a.name) + '" placeholder="Name" spellcheck="false">' +
+        '<input class="aw" data-aw="' + i + '" value="' + esc(a.folders.concat(a.words).join(", ")) + '" placeholder="words in the name, or project folders - comma between" spellcheck="false">' +
+        '<span class="orgcs">' + chips(a.screens, 'data-as="' + i + '"') + '</span>' +
+        '<button class="orgx" data-ax="' + i + '" title="Remove this area">&times;</button>' +
+        (a.sessions.length ? '<i class="orgp">' + plural(a.sessions.length, "session") + ' put here one by one</i>' : '') + '</div>').join("") +
+      (rules.areas.length ? '<div class="orgr ex"><b>Extras</b><i>everything else, packed four to a screen</i><span class="orgcs">' + chips(rules.extras, 'data-es="1"') + '</span></div>' : '') +
+      '<div class="orgb"><button class="btn ghost" data-a="add">+ Add an area</button>' + (rules.areas.length ? '<button class="btn ghost" data-a="clear">Remove all areas</button>' : '') + '</div></div>';
     plan = null; go.disabled = true;
     if (j.reading) { body.innerHTML = screens + '<p>Reading what was said in your sessions &hellip; ' + j.read + ' of ' + j.total + '</p>'; setTimeout(() => { if (!closed && my === seq) refresh(); }, 1500); return; }
-    if (j.problem) { body.innerHTML = screens + '<p>' + esc(j.problem) + '</p>'; return; }
+    if (j.problem) { body.innerHTML = screens + areas + '<p>' + esc(j.problem) + '</p>'; return; }
     plan = j.groups; go.disabled = !plan.length;
     const n = plan.reduce((a, g) => a + g.handles.length, 0);
-    body.innerHTML = screens +
-      '<p>' + plural(n, "session") + ' in ' + plural(plan.length, "group") + ', put together by what was said in them, their names and their project folder. ' +
-      'Each group fills one screen with nothing left empty; with three, the main one - the session with the most in it - takes half. ' +
-      'They are saved as groups, so you can rename or change them after.</p>' +
+    const how = rules.areas.length
+      ? plural(n, "session") + ' in ' + plural(plan.length, "group") + ', by your areas. Each area is spread over its screens; a session that fits no area is an extra. '
+      : plural(n, "session") + ' in ' + plural(plan.length, "group") + ', put together by what was said in them, their names and their project folder. ';
+    body.innerHTML = screens + areas +
+      '<p>' + how + 'Each group fills one screen with nothing left empty; with three, the main one - the session with the most in it - takes half. ' +
+      'They are saved as groups, and replace the groups Organize made before.</p>' +
+      (j.note ? '<p class="orgwarn">' + esc(j.note) + '</p>' : '') +
       '<div class="orglist">' + plan.map(g => {
         const sh = shapeOf(g);
-        return '<div class="orgg">' + (sh ? shapeSvg(sh.boxes) : '') + '<div><div class="orgn">' + esc(g.name) + '</div>' +
+        return '<div class="orgg' + (g.area === "Extras" ? ' ex' : '') + '">' + (sh ? shapeSvg(sh.boxes) : '') + '<div><div class="orgn">' + esc(g.name) + '</div>' +
           '<div class="meta">' + esc(g.monName) + (sh ? ' &middot; ' + esc(sh.name) : '') + '</div>' +
           '<ol>' + g.titles.map((t, i) => '<li>' + esc(t) + (i === 0 && g.titles.length === 3 ? ' <i>main</i>' : '') + '</li>').join("") + '</ol></div></div>';
       }).join("") + '</div>';
   }
-  v.addEventListener("change", e => {
-    const s = e.target.getAttribute("data-scr"); if (s == null) return;
-    if (e.target.checked) skip.delete(s); else skip.add(s);
-    try { localStorage.setItem("wg.orgSkip", JSON.stringify([...skip])); } catch (err) { }
+  async function saveRules() {
+    try { await act("setRules", { rules }); } catch (e) { toast(e.message, true); }
     refresh();
+  }
+  async function ask() {
+    const box = v.querySelector("#orgSay"), note = v.querySelector("#orgAskNote"), btn = v.querySelector('[data-a="ask"]');
+    const say = (box.value || "").trim();
+    if (asking || say.length < 3) { box.focus(); return; }
+    asking = true; btn.disabled = true; btn.textContent = "Thinking …"; note.className = "orgnote"; note.textContent = "Claude is reading your sentence and the list of open sessions. This takes up to a minute.";
+    try {
+      const j = await act("organizeAsk", { say });
+      if (closed) return;
+      if (j.problem) {
+        note.className = "orgnote warn";
+        note.innerHTML = esc(j.problem) + (j.signIn && j.command ? ' Sign it in once: open a terminal, run this and follow the browser page, then press Set it up again.<code>' + esc(j.command) + '</code>' : '');
+      } else {
+        (j.skip || []).forEach(s => skip.add(s)); saveSkip();
+        note.className = "orgnote ok";
+        note.textContent = "Done: " + plural(j.rules.areas.length, "area") + " set up from what you said - see below, and change anything by hand or by saying it." + (j.note ? " " + j.note : "");
+      }
+    } catch (e) { if (!closed) { note.className = "orgnote warn"; note.textContent = e.message; } }
+    asking = false; btn.disabled = false; btn.textContent = "Set it up";
+    if (!closed) refresh();
+  }
+  v.addEventListener("change", e => {
+    const t = e.target, s = t.getAttribute("data-scr");
+    if (s != null) { if (t.checked) skip.delete(s); else skip.add(s); saveSkip(); refresh(); return; }
+    const an = t.getAttribute("data-an"), aw = t.getAttribute("data-aw");
+    if (an != null) { rules.areas[+an].name = t.value.trim() || rules.areas[+an].name; saveRules(); }
+    if (aw != null) {
+      // A project folder that is open counts as a folder; anything else is a word.
+      const parts = t.value.split(",").map(x => x.trim()).filter(Boolean), low = folders.map(f => f.toLowerCase());
+      rules.areas[+aw].folders = parts.filter(x => low.indexOf(x.toLowerCase()) >= 0);
+      rules.areas[+aw].words = parts.filter(x => low.indexOf(x.toLowerCase()) < 0);
+      saveRules();
+    }
+  });
+  v.addEventListener("keydown", e => {
+    if (e.key === "Enter" && e.target.id === "orgSay" && !e.shiftKey) { e.preventDefault(); ask(); }
+    else if (e.key === "Enter" && e.target.tagName === "INPUT") e.target.blur();
   });
   v.addEventListener("click", async e => {
-    const a = e.target.getAttribute("data-a");
-    if (e.target === v || a === "0") { close(); return; }
+    const t = e.target, a = t.getAttribute("data-a");
+    if (t === v || a === "0") { close(); return; }
+    if (a === "ask") { ask(); return; }
+    if (a === "add") {
+      let k = rules.areas.length + 1, name = "Area " + k;
+      while (rules.areas.some(x => x.name.toLowerCase() === name.toLowerCase())) name = "Area " + (++k);
+      rules.areas.push({ name, screens: [], folders: [], words: [], sessions: [] }); await saveRules();
+      const inp = v.querySelector('[data-an="' + (rules.areas.length - 1) + '"]'); if (inp) { inp.focus(); inp.select(); }
+      return;
+    }
+    if (a === "clear") { rules = { areas: [], extras: [], said: null }; saveRules(); return; }
+    const toggle = (list, s) => { const i = list.indexOf(s); if (i >= 0) list.splice(i, 1); else list.push(s); };
+    if (t.hasAttribute("data-as")) { toggle(rules.areas[+t.getAttribute("data-as")].screens, t.getAttribute("data-s")); saveRules(); return; }
+    if (t.hasAttribute("data-es")) { toggle(rules.extras, t.getAttribute("data-s")); saveRules(); return; }
+    if (t.hasAttribute("data-ax")) { rules.areas.splice(+t.getAttribute("data-ax"), 1); saveRules(); return; }
     if (a === "1" && plan) {
       go.disabled = true; go.textContent = "Organizing …";
       try { await run("organize", { groups: plan }); } catch (err) { }
