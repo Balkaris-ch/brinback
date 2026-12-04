@@ -74,6 +74,19 @@ other app's windows too.
   driver, a new monitor): every Claude window and every window of a saved group goes to the main
   screen, small and stacked in one spot, out of its snap group, so each is easy to drag where it
   belongs. Saved groups stay as they are. In the window and the tray menu.
+- **Search by name or by topic.** Results come as you type, upper or lower case alike: windows
+  whose name has it, then Claude sessions that talk about it - type a client or "pitch deck" and
+  every session where that came up is listed, with the line where it was said last. A click or
+  Enter brings it to the front. Brinback reads what was typed and answered in each open session
+  from the Claude app's own files on your computer, in the background, keeping it in memory only:
+  no tool output, nothing written anywhere, nothing sent anywhere.
+- **Organize sessions.** Groups your open Claude sessions by what they are about - what was said
+  in them, their names, their project folder - two to four to a group, and shows you the plan
+  first. Every group fills its screen with nothing left empty: two side by side, three as the
+  main session (the one with the most in it) on half with two stacked beside it, four in a grid.
+  Untick screens you want to keep free (remembered for next time); the groups go round the rest,
+  the most recently used on top. They are saved as ordinary groups, so rename or change them
+  after.
 - **Bring to front, minimize.** Bring a group's windows on top of everything without moving
   them - the quick answer to two groups stacked on one screen - or minimize them all.
   Double-click any window on the map to bring just that one to the front.

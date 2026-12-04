@@ -32,6 +32,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Web.Script.Serialization;
 using System.Windows.Forms;
@@ -51,7 +52,7 @@ namespace Brinback
     // compares it with the tag of the latest release.
     static class AppInfo
     {
-        public const string Version = "1.6.12";
+        public const string Version = "1.6.13";
         public const string Repo = "Balkaris-ch/brinback";
     }
 
@@ -96,6 +97,9 @@ namespace Brinback
         [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint a, uint b, bool attach);
         [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, IntPtr pid);
         [DllImport("kernel32.dll")] public static extern uint GetCurrentThreadId();
+        [DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern bool QueryFullProcessImageName(IntPtr h, int flags, StringBuilder name, ref int size);
+        [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
         [DllImport("kernel32.dll")] public static extern uint GetTickCount();
         [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
         [DllImport("kernel32.dll", SetLastError = true)] public static extern bool SetHandleInformation(IntPtr h, uint mask, uint flags);
@@ -245,11 +249,7 @@ namespace Brinback
                 N.GetWindowThreadProcessId(h, out pid);
                 if (pid == SelfPid) return true;
                 string pn;
-                if (!names.TryGetValue(pid, out pn))
-                {
-                    try { pn = Process.GetProcessById((int)pid).ProcessName; } catch { pn = "?"; }
-                    names[pid] = pn;
-                }
+                if (!names.TryGetValue(pid, out pn)) { pn = ProcessName(pid); names[pid] = pn; }
                 var sb = new StringBuilder(len + 1);
                 N.GetWindowText(h, sb, sb.Capacity);
                 string title = sb.ToString();
@@ -280,6 +280,23 @@ namespace Brinback
                 return true;
             }, IntPtr.Zero);
             return list;
+        }
+
+        // A process's name without listing every process: Process.GetProcessById(...).ProcessName
+        // reads the whole process table each time, half a second per window list on a busy desk.
+        static string ProcessName(uint pid)
+        {
+            IntPtr h = N.OpenProcess(0x1000, false, pid);          // PROCESS_QUERY_LIMITED_INFORMATION
+            if (h != IntPtr.Zero)
+            {
+                try
+                {
+                    var sb = new StringBuilder(1024); int n = sb.Capacity;
+                    if (N.QueryFullProcessImageName(h, 0, sb, ref n)) return Path.GetFileNameWithoutExtension(sb.ToString());
+                }
+                finally { N.CloseHandle(h); }
+            }
+            try { return Process.GetProcessById((int)pid).ProcessName; } catch { return "?"; }
         }
 
         static bool IsUiWindow(string title, string process)
@@ -833,18 +850,28 @@ namespace Brinback
                 {
                     try
                     {
-                        var ser = new JavaScriptSerializer();
+                        var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
                         var root = ser.DeserializeObject(File.ReadAllText(f, Encoding.UTF8)) as Dictionary<string, object>;
                         object arr;
-                        if (root != null && root.TryGetValue("popouts", out arr) && arr is System.Collections.IEnumerable)
+                        // Up to late 2026: "popouts" [{sessionId, title}]. Since then: "windows"
+                        // [{kind: "session", key, view: "{\"title\": ...}"}], view a JSON string.
+                        if (root != null && (root.TryGetValue("popouts", out arr) || root.TryGetValue("windows", out arr)) && arr is System.Collections.IEnumerable)
                         {
                             foreach (var o in (System.Collections.IEnumerable)arr)
                             {
                                 var d = o as Dictionary<string, object>;
                                 if (d == null) continue;
-                                object sid, title;
-                                if (d.TryGetValue("sessionId", out sid) && d.TryGetValue("title", out title) && sid != null && title != null)
-                                    map[sid.ToString()] = title.ToString();
+                                string kind = Str(d, "kind");
+                                if (kind != null && kind != "session") continue;
+                                string sid = Str(d, "sessionId") ?? Str(d, "key"), title = Str(d, "title");
+                                object v;
+                                if (title == null && d.TryGetValue("view", out v) && v != null)
+                                {
+                                    var vd = v as Dictionary<string, object>;
+                                    if (vd == null && v is string) try { vd = ser.DeserializeObject((string)v) as Dictionary<string, object>; } catch { }
+                                    if (vd != null) title = Str(vd, "title");
+                                }
+                                if (sid != null && title != null) map[sid] = title;
                             }
                         }
                     }
@@ -855,8 +882,16 @@ namespace Brinback
             }
         }
 
+        public static string Str(Dictionary<string, object> d, string k) { object v; return d != null && d.TryGetValue(k, out v) && v != null ? v.ToString() : null; }
+
+        // The Claude app's data folder (where session-popouts.json is). Tests point
+        // BRINBACK_CLAUDE_DATA at a made-up one.
+        public static string DataDir() { var f = FindPopouts(); return f == null ? null : Path.GetDirectoryName(f); }
+
         static string FindPopouts()
         {
+            string test = Environment.GetEnvironmentVariable("BRINBACK_CLAUDE_DATA");
+            if (!string.IsNullOrEmpty(test)) { string tf = Path.Combine(test, "session-popouts.json"); return File.Exists(tf) ? tf : null; }
             string local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
             string roam = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData);
             var roots = new[] { Path.Combine(local, "Claude-Data"), Path.Combine(roam, "Claude"), Path.Combine(local, "Claude") };
@@ -884,6 +919,484 @@ namespace Brinback
                 try { if (first == null || p.StartTime < first) first = p.StartTime; } catch { }
             }
             return first;
+        }
+    }
+
+    // ============================================================ what each session is about
+
+    // Search and Organize look past a Claude window's title, at what was said in that session.
+    // The Claude app keeps a small record per session (claude-code-sessions\...\local_<id>.json:
+    // its titles, its folder, the id of its conversation), and the conversation itself is
+    // %USERPROFILE%\.claude\projects\<folder>\<id>.jsonl. Only the words typed and answered are
+    // kept, in memory - no tool output, nothing written anywhere, nothing leaves the computer.
+    // Read once in the background, then only what was added since.
+    static class Topics
+    {
+        class Doc
+        {
+            public string Key, MetaPath; public DateTime MetaAt;
+            public string Names = "", Folder = "";               // earlier titles, lower case; project folder
+            public List<string> Cli = new List<string>();
+            public Dictionary<string, long> Done = new Dictionary<string, long>();   // conversation file -> bytes read
+            public StringBuilder Raw = new StringBuilder();
+            public string low;
+            public long Active;
+            public string Low { get { if (low == null) low = Raw.ToString().ToLowerInvariant(); return low; } }   // same length as Raw
+        }
+
+        class Item { public Win W; public Dictionary<string, double> Tf, Vec; public long Size, Active; public string Folder; }
+
+        public class Planned { public string Name, Layout; public int Mon; public List<Win> Wins = new List<Win>(); }
+
+        static readonly Dictionary<string, Doc> docs = new Dictionary<string, Doc>();
+        static readonly object gate = new object();
+        static readonly AutoResetEvent poke = new AutoResetEvent(false);
+        static Dictionary<string, string> metaPaths = new Dictionary<string, string>();
+        static DateTime metaScanAt = DateTime.MinValue, refreshedAt = DateTime.MinValue;
+        static volatile int total, pending;
+        static volatile bool firstPass;                  // every open session read once
+        static readonly JavaScriptSerializer Ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+        const int MaxLine = 400 * 1024, MaxMessage = 8000;
+
+        public static void Start()
+        {
+            new Thread(() =>
+            {
+                poke.WaitOne(20000);              // out of the way while everything starts at sign-in
+                while (true)
+                {
+                    try { Refresh(); } catch (Exception e) { Log.Write("topics: " + e.Message); }
+                    poke.WaitOne(60000);
+                }
+            }) { IsBackground = true, Name = "topics", Priority = ThreadPriority.BelowNormal }.Start();
+        }
+
+        // A search or an organize wants what was said just now: read what was added since.
+        public static void Poke() { if ((DateTime.Now - refreshedAt).TotalSeconds > 4) poke.Set(); }
+        public static bool Ready { get { return firstPass; } }
+
+        static string Projects()
+        {
+            string t = Environment.GetEnvironmentVariable("BRINBACK_CLAUDE_PROJECTS");
+            if (!string.IsNullOrEmpty(t)) return t;
+            return Path.Combine(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".claude"), "projects");
+        }
+
+        // Open Claude windows, each with the session it shows (by its title), or null.
+        public static List<KeyValuePair<Win, string>> OpenSessions(List<Win> open)
+        {
+            var byTitle = new Dictionary<string, string>();
+            foreach (var kv in Claude.Titles()) if (!byTitle.ContainsKey(kv.Value)) byTitle[kv.Value] = kv.Key;
+            var res = new List<KeyValuePair<Win, string>>();
+            foreach (var w in open.Where(w => w.IsClaude))
+            {
+                string k;
+                res.Add(new KeyValuePair<Win, string>(w, byTitle.TryGetValue(w.Title ?? "", out k) ? k : null));
+            }
+            return res;
+        }
+
+        static void Refresh()
+        {
+            var keys = OpenSessions(Desk.List(Desk.Monitors())).Where(x => x.Value != null).Select(x => x.Value).Distinct().ToList();
+            var work = new List<Doc>();
+            foreach (var k in keys)
+            {
+                Doc d;
+                lock (gate) { if (!docs.TryGetValue(k, out d)) { d = new Doc { Key = k }; docs[k] = d; } }
+                try { Meta(d); } catch (Exception e) { Log.Write("topics: a session record is unreadable - " + e.Message); }
+                work.Add(d);
+            }
+            // The smallest first, so most sessions can be searched within seconds.
+            var left = work.Select(d => new KeyValuePair<Doc, long>(d, Left(d))).Where(x => x.Value > 0).OrderBy(x => x.Value).ToList();
+            if (!firstPass) { total = work.Count; pending = left.Count; }
+            var sw = Stopwatch.StartNew(); long bytes = 0;
+            foreach (var x in left)
+            {
+                foreach (var f in x.Key.Done.Keys.ToList())
+                    try { bytes += Read(x.Key, f); } catch (Exception e) { Log.Write("topics: a conversation is unreadable - " + e.Message); }
+                if (!firstPass) pending--;
+            }
+            if (!firstPass) Log.Write("topics: " + work.Count + " session(s) read, " + (bytes >> 20) + " MB in " + sw.ElapsedMilliseconds / 1000 + " s");
+            pending = 0; firstPass = true;
+            refreshedAt = DateTime.Now;
+        }
+
+        static long Left(Doc d)
+        {
+            foreach (var c in d.Cli)
+                if (!d.Done.Keys.Any(p => string.Equals(Path.GetFileNameWithoutExtension(p), c, StringComparison.OrdinalIgnoreCase)))
+                {
+                    var p = Find(c);
+                    if (p != null) d.Done[p] = 0;
+                }
+            long n = 0;
+            foreach (var kv in d.Done) { try { n += Math.Max(0, new FileInfo(kv.Key).Length - kv.Value); } catch { } }
+            return n;
+        }
+
+        static string Find(string cli)
+        {
+            string root = Projects();
+            if (!Directory.Exists(root)) return null;
+            foreach (var dir in Directory.GetDirectories(root))
+            {
+                var p = Path.Combine(dir, cli + ".jsonl");
+                if (File.Exists(p)) return p;
+            }
+            return null;
+        }
+
+        static string MetaPath(string key)
+        {
+            string p;
+            if (metaPaths.TryGetValue(key, out p) && File.Exists(p)) return p;
+            if ((DateTime.Now - metaScanAt).TotalSeconds < 30) return null;
+            metaScanAt = DateTime.Now;
+            var map = new Dictionary<string, string>();
+            string dir = Claude.DataDir();
+            string sessions = dir == null ? null : Path.Combine(dir, "claude-code-sessions");
+            if (sessions != null && Directory.Exists(sessions))
+                foreach (var f in Directory.EnumerateFiles(sessions, "local_*.json", SearchOption.AllDirectories))
+                    map[Path.GetFileNameWithoutExtension(f)] = f;
+            metaPaths = map;
+            return map.TryGetValue(key, out p) ? p : null;
+        }
+
+        static void Meta(Doc d)
+        {
+            string p = MetaPath(d.Key);
+            if (p == null) return;
+            var at = File.GetLastWriteTimeUtc(p);
+            if (p == d.MetaPath && at == d.MetaAt) return;
+            var m = Ser.DeserializeObject(File.ReadAllText(p, Encoding.UTF8)) as Dictionary<string, object>;
+            if (m == null) return;
+            var names = new List<string>();
+            object prev;
+            if (m.TryGetValue("previousTitles", out prev) && prev is System.Collections.IEnumerable && !(prev is string))
+                foreach (var o in (System.Collections.IEnumerable)prev)
+                {
+                    var od = o as Dictionary<string, object>;
+                    string t = od != null ? Claude.Str(od, "title") : (o != null ? o.ToString() : null);
+                    if (!string.IsNullOrEmpty(t)) names.Add(t);
+                }
+            // A worktree session belongs to the project it was cut from.
+            string cwd = Claude.Str(m, "originCwd") ?? Claude.Str(m, "cwd") ?? "";
+            int wt = cwd.IndexOf(@"\.claude\worktrees\", StringComparison.OrdinalIgnoreCase);
+            if (wt > 0) cwd = cwd.Substring(0, wt);
+            string folder = "";
+            try { folder = Path.GetFileName(cwd.TrimEnd('\\', '/')) ?? ""; } catch { }
+            long active = 0; object a;
+            if (m.TryGetValue("lastActivityAt", out a) && a != null) try { active = Convert.ToInt64(a); } catch { }
+            lock (gate)
+            {
+                d.Names = string.Join("\n", names).ToLowerInvariant(); d.Folder = folder; d.Active = active;
+                foreach (var k in new[] { "cliSessionId", "lastAssistantCliSessionId" })
+                {
+                    string c = Claude.Str(m, k);
+                    if (!string.IsNullOrEmpty(c) && !d.Cli.Contains(c)) d.Cli.Add(c);
+                }
+                d.MetaPath = p; d.MetaAt = at;
+            }
+        }
+
+        // What was added to one conversation file since last time. Lines are split by hand on the
+        // bytes: some hold a pasted screenshot and run to megabytes, and those are skipped unread.
+        static long Read(Doc d, string path)
+        {
+            long from = d.Done[path];
+            long len = new FileInfo(path).Length;
+            if (len < from) { lock (gate) d.Done[path] = len; return 0; }
+            if (len == from) return 0;
+            var chunk = new StringBuilder();
+            long done = from, pos = from;
+            using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            {
+                fs.Seek(from, SeekOrigin.Begin);
+                var buf = new byte[1 << 20];
+                var line = new MemoryStream();
+                bool skip = false; int n;
+                while ((n = fs.Read(buf, 0, buf.Length)) > 0)
+                {
+                    int s = 0;
+                    for (int i = 0; i < n; i++)
+                    {
+                        if (buf[i] != (byte)'\n') continue;
+                        if (!skip) { line.Write(buf, s, i - s); Take(line.GetBuffer(), (int)line.Length, chunk); }
+                        line.SetLength(0); skip = false; s = i + 1; done = pos + i + 1;
+                    }
+                    if (!skip) { line.Write(buf, s, n - s); if (line.Length > MaxLine) { skip = true; line.SetLength(0); } }
+                    pos += n;
+                    if (chunk.Length > 64 * 1024) Flush(d, path, chunk, done);
+                }
+            }
+            Flush(d, path, chunk, done);
+            return done - from;
+        }
+
+        static void Flush(Doc d, string path, StringBuilder chunk, long done)
+        {
+            lock (gate) { if (chunk.Length > 0) { d.Raw.Append(chunk); d.low = null; } d.Done[path] = done; }
+            chunk.Clear();
+        }
+
+        static readonly Regex MetaBlock = new Regex(@"<(system-reminder|task-notification|local-command-stdout|local-command-stderr|local-command-caveat|command-message|command-args|side-sessions-event|ci-monitor-event|user-prompt-submit-hook)\b[^>]*>.*?</\1>", RegexOptions.Singleline | RegexOptions.Compiled);
+        static readonly Regex Tag = new Regex(@"</?[A-Za-z][\w\-]*(\s[^<>]*)?>", RegexOptions.Compiled);
+
+        // One line of a conversation: keep it when it is something typed or answered.
+        static void Take(byte[] b, int len, StringBuilder into)
+        {
+            if (len < 40 || len > MaxLine) return;
+            string s = Encoding.UTF8.GetString(b, 0, len);
+            if (s.IndexOf("\"type\":\"text\"", StringComparison.Ordinal) < 0 && s.IndexOf("\"content\":\"", StringComparison.Ordinal) < 0) return;
+            Dictionary<string, object> o;
+            try { o = Ser.DeserializeObject(s) as Dictionary<string, object>; } catch { return; }
+            if (o == null) return;
+            string type = Claude.Str(o, "type");
+            if (type != "user" && type != "assistant") return;
+            if (Flag(o, "isMeta") || Flag(o, "isSidechain") || Flag(o, "isCompactSummary")) return;
+            object mo, c;
+            var msg = o.TryGetValue("message", out mo) ? mo as Dictionary<string, object> : null;
+            if (msg == null || !msg.TryGetValue("content", out c) || c == null) return;
+            if (c is string) Add((string)c, into);
+            else if (c is System.Collections.IEnumerable)
+                foreach (var part in (System.Collections.IEnumerable)c)
+                {
+                    var pd = part as Dictionary<string, object>;
+                    if (pd != null && Claude.Str(pd, "type") == "text") Add(Claude.Str(pd, "text"), into);
+                }
+        }
+
+        static bool Flag(Dictionary<string, object> o, string k) { object v; return o.TryGetValue(k, out v) && v is bool && (bool)v; }
+
+        static void Add(string t, StringBuilder into)
+        {
+            if (string.IsNullOrEmpty(t)) return;
+            t = Tag.Replace(MetaBlock.Replace(t, " "), " ").Trim();
+            if (t.Length < 2) return;
+            if (t.Length > MaxMessage) t = t.Substring(0, MaxMessage);
+            into.Append(t).Append("\n\n");
+        }
+
+        static int Count(string s, string q)
+        {
+            if (string.IsNullOrEmpty(s) || string.IsNullOrEmpty(q)) return 0;
+            int n = 0, i = 0;
+            while (n < 9999 && (i = s.IndexOf(q, i, StringComparison.Ordinal)) >= 0) { n++; i += q.Length; }
+            return n;
+        }
+
+        static string Snip(StringBuilder raw, int i, int n)
+        {
+            int a = Math.Max(0, i - 70), b = Math.Min(raw.Length, i + n + 110);
+            string s = Regex.Replace(raw.ToString(a, b - a), @"\s+", " ").Trim();
+            return (a > 0 ? "â€¦" : "") + s + (b < raw.Length ? "â€¦" : "");
+        }
+
+        // Claude sessions whose conversation, earlier names or project folder mention q. The title
+        // itself is matched in the window as you type; this adds what the sessions are about.
+        public static Dictionary<string, object> Search(string q)
+        {
+            q = Regex.Replace((q ?? "").Trim().ToLowerInvariant(), @"\s+", " ");
+            var res = new List<object>();
+            if (q.Length >= 2)
+            {
+                Poke();
+                var words = q.Split(' ').Distinct().ToList();
+                var hits = new List<KeyValuePair<double, Dictionary<string, object>>>();
+                foreach (var x in OpenSessions(Desk.List(Desk.Monitors())))
+                {
+                    if (x.Value == null) continue;
+                    lock (gate)
+                    {
+                        Doc d;
+                        if (!docs.TryGetValue(x.Value, out d)) continue;
+                        string low = d.Low;
+                        int named = Count(d.Names, q) + (d.Folder.ToLowerInvariant().Contains(q) ? 1 : 0);
+                        int phrase = Count(low, q), loose = 0;
+                        if (phrase == 0 && words.Count > 1) loose = words.Min(w => Count(low, w));
+                        if (named == 0 && phrase == 0 && loose == 0) continue;
+                        // Show where it was said last; for loose words, around the rarest of them.
+                        string at = phrase > 0 ? q : words.OrderBy(w => Count(low, w) == 0 ? int.MaxValue : Count(low, w)).First();
+                        int i = low.LastIndexOf(at, StringComparison.Ordinal);
+                        hits.Add(new KeyValuePair<double, Dictionary<string, object>>(named * 1000 + phrase * 3 + loose + d.Active / 1e13,
+                            new Dictionary<string, object> {
+                                { "h", x.Key.Handle.ToString() }, { "title", x.Key.Title }, { "hits", phrase > 0 ? phrase : loose },
+                                { "exact", phrase > 0 }, { "named", named > 0 }, { "folder", d.Folder },
+                                { "snippet", i >= 0 ? Snip(d.Raw, i, at.Length) : null } }));
+                    }
+                }
+                res = hits.OrderByDescending(h => h.Key).Select(h => (object)h.Value).ToList();
+            }
+            return new Dictionary<string, object> { { "results", res }, { "reading", !firstPass }, { "read", Math.Max(0, total - pending) }, { "total", total } };
+        }
+
+        // ---------------------------------------------------------------- organize
+
+        static readonly HashSet<string> Stop = new HashSet<string>((
+            "the and for that this with you are was have not but can what all from they will would there their one about just like into out then them some when your yes also more its could should been were has had did does dont don't i'm i've let's lets make made need want get got see now how why which who our use using used here only very much any each other than too may might new over well still even back way sure okay thing things really know think going right done work file files line lines code run test tests time first last same both after before because where while those these him her she his him also into onto via etc says said tell told look looks looked find found keep kept give gave take took call called show shows shown put let try tried ask asked set sets add added next now today yesterday tomorrow please thanks thank good great fine yeah yep nope maybe already again always never every something anything nothing everything someone part parts step steps way ways case one two three four five six seven eight nine ten " +
+            "und der die das ist nicht ich mit fÃ¼r auf ein eine einen den dem des sich auch wir sie es zu von im am an als wie oder aber noch nur sind war hat haben kann wird werden bei aus nach mehr schon dann wenn doch mal hier jetzt").Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries));
+        static readonly Regex WordRx = new Regex(@"\p{L}[\p{L}\p{N}]{2,29}", RegexOptions.Compiled);
+
+        static Dictionary<string, double> Terms(string low, string title, string folder)
+        {
+            var tf = new Dictionary<string, double>();
+            foreach (Match m in WordRx.Matches(low))
+            {
+                if (Stop.Contains(m.Value)) continue;
+                double v; tf.TryGetValue(m.Value, out v); tf[m.Value] = v + 1;
+            }
+            var res = tf.ToDictionary(kv => kv.Key, kv => Math.Log(1 + kv.Value));
+            foreach (Match m in WordRx.Matches((title ?? "").ToLowerInvariant()))
+            {
+                if (Stop.Contains(m.Value)) continue;
+                double v; res.TryGetValue(m.Value, out v); res[m.Value] = v + 3;
+            }
+            if (!string.IsNullOrEmpty(folder)) res["@" + folder.ToLowerInvariant()] = 4;
+            return res;
+        }
+
+        static double Cos(Dictionary<string, double> a, Dictionary<string, double> b)
+        {
+            if (a.Count > b.Count) { var t = a; a = b; b = t; }
+            double s = 0;
+            foreach (var kv in a) { double v; if (b.TryGetValue(kv.Key, out v)) s += kv.Value * v; }
+            return s;
+        }
+
+        static string Cap(string w) { return w.Length == 0 ? w : char.ToUpperInvariant(w[0]) + w.Substring(1); }
+
+        public static readonly Dictionary<int, string> Shapes = new Dictionary<int, string> { { 1, "full" }, { 2, "halves" }, { 3, "halfTwo" }, { 4, "grid" } };
+
+        // Open Claude sessions in groups of two to four that belong together - by what was said in
+        // them, their names and their project folder - each one screen filled, nothing left empty:
+        // two side by side, three as the main one on half and two stacked beside it, four in a
+        // grid. The main one is the session with the most said in it. Groups go round the screens
+        // that are not left out, the most recently used ones on top.
+        public static List<Planned> Plan(List<Mon> mons, HashSet<string> skip, out string problem)
+        {
+            problem = null;
+            var use = mons.Where(m => !skip.Contains(m.Name)).OrderByDescending(m => m.Primary).ThenBy(m => m.X).ToList();
+            if (use.Count == 0) { problem = "Every screen is left out - tick at least one."; return null; }
+            var items = new List<Item>();
+            var seen = new HashSet<string>();
+            foreach (var x in OpenSessions(Desk.List(mons)))
+            {
+                var it = new Item { W = x.Key, Folder = "" };
+                string low = "";
+                lock (gate)
+                {
+                    Doc d;
+                    if (x.Value != null && seen.Add(x.Value) && docs.TryGetValue(x.Value, out d))
+                    { low = d.Low; it.Folder = d.Folder; it.Size = d.Raw.Length; it.Active = d.Active; }
+                }
+                it.Tf = Terms(low, x.Key.Title, it.Folder);
+                items.Add(it);
+            }
+            if (items.Count == 0) { problem = "No Claude window is open."; return null; }
+
+            var df = new Dictionary<string, int>();
+            foreach (var it in items) foreach (var k in it.Tf.Keys) { int v; df.TryGetValue(k, out v); df[k] = v + 1; }
+            int n = items.Count;
+            foreach (var it in items)
+            {
+                var v = it.Tf.Select(kv => new KeyValuePair<string, double>(kv.Key, kv.Value * Math.Log((n + 1.0) / df[kv.Key])))
+                             .Where(kv => kv.Value > 0).OrderByDescending(kv => kv.Value).Take(150).ToList();
+                double norm = Math.Sqrt(v.Sum(kv => kv.Value * kv.Value));
+                it.Vec = v.ToDictionary(kv => kv.Key, kv => norm > 0 ? kv.Value / norm : 0);
+            }
+
+            // Closest two groups first, never more than four windows (a Windows snap group's most).
+            var cl = items.Select(it => new List<Item> { it }).ToList();
+            Func<List<Item>, List<Item>, double> link = (a, b) => a.SelectMany(p => b.Select(q => Cos(p.Vec, q.Vec))).Average();
+            while (true)
+            {
+                double best = 0.06; int bi = -1, bj = -1;
+                for (int i = 0; i < cl.Count; i++)
+                    for (int j = i + 1; j < cl.Count; j++)
+                    {
+                        if (cl[i].Count + cl[j].Count > 4) continue;
+                        double s = link(cl[i], cl[j]);
+                        if (s > best) { best = s; bi = i; bj = j; }
+                    }
+                if (bi < 0) break;
+                cl[bi].AddRange(cl[bj]); cl.RemoveAt(bj);
+            }
+            // Nothing on its own: a lone session joins the closest group with room, or another lone one.
+            foreach (var one in cl.Where(c => c.Count == 1).ToList())
+            {
+                if (one.Count != 1 || !cl.Contains(one)) continue;
+                var to = cl.Where(c => c != one && c.Count < 4).OrderByDescending(c => link(one, c)).FirstOrDefault();
+                if (to == null) continue;
+                to.AddRange(one); cl.Remove(one);
+            }
+
+            var plan = new List<Planned>();
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var c in cl.OrderByDescending(c => c.Max(x => x.Active)))
+            {
+                var main = c.OrderByDescending(x => x.Size).First();
+                var order = new[] { main }.Concat(c.Where(x => x != main).OrderByDescending(x => Cos(x.Vec, main.Vec))).ToList();
+                // Named after the words that set it apart, said in more than one of its sessions.
+                var sum = new Dictionary<string, double>();
+                foreach (var x in c) foreach (var kv in x.Vec)
+                {
+                    if (kv.Key.StartsWith("@")) continue;
+                    if (c.Count > 1 && c.Count(y => y.Tf.ContainsKey(kv.Key)) < 2) continue;
+                    double v; sum.TryGetValue(kv.Key, out v); sum[kv.Key] = v + kv.Value;
+                }
+                var top = sum.OrderByDescending(kv => kv.Value).Take(2).Select(kv => Cap(kv.Key)).ToList();
+                string name = top.Count > 0 ? string.Join(" Â· ", top)
+                            : main.Folder != "" ? main.Folder : UiFont.Plain(main.W.Title);
+                if (name.Length > 40) name = name.Substring(0, 40).Trim();
+                string baseName = name;
+                for (int i = 2; !names.Add(name); i++) name = baseName + " " + i;
+                plan.Add(new Planned { Name = name, Layout = Shapes[order.Count], Mon = use[plan.Count % use.Count].Index, Wins = order.Select(x => x.W).ToList() });
+            }
+            return plan;
+        }
+
+        // The groups as planned (and seen in the window): saved, then put on their screens - the
+        // least recent first, so the most recent end up on top.
+        public static string Apply(List<Planned> plan)
+        {
+            if (Store.Blocked) return "Your saved groups cannot be read right now, so nothing was changed.";
+            var mons = Desk.Monitors();
+            var made = new List<Group>();
+            lock (Store.Gate)
+            {
+                foreach (var p in plan)
+                {
+                    var m = mons.FirstOrDefault(x => x.Index == p.Mon);
+                    var shapes = Arrange.For(p.Wins.Count);
+                    var shape = shapes.FirstOrDefault(s => s.Id == p.Layout) ?? shapes.FirstOrDefault();
+                    if (m == null || shape == null || p.Wins.Count == 0) continue;
+                    string name = string.IsNullOrEmpty(p.Name) ? "Sessions" : p.Name;
+                    string baseName = name;
+                    for (int i = 2; Store.D.Groups.Any(g => string.Equals(g.Name, name, StringComparison.OrdinalIgnoreCase)); i++) name = baseName + " " + i;
+                    var grp = new Group { Id = Store.NewId(), Name = name, Slots = Arrange.Slots(p.Wins, shape, m), Saved = DateTime.Now.ToString("dd MMM HH:mm") };
+                    Store.D.Groups.Add(grp); made.Add(grp);
+                }
+                Store.Save();
+            }
+            int placed = 0, wins = 0, snapped = 0;
+            for (int i = made.Count - 1; i >= 0; i--)
+            {
+                // One snap group right after another on the same screen: Windows sometimes takes
+                // the second as windows snapped one by one. A moment between them, and once more
+                // when it did, and it forms (seen on test windows).
+                if (i < made.Count - 1) Thread.Sleep(1000);
+                var r = Layouts.Deploy(made[i]);
+                if (r.Grouped == 0 && made[i].Slots.Count > 1 && !made[i].Slots.Any(s => s.Max))
+                {
+                    Thread.Sleep(800);
+                    r = Layouts.Deploy(made[i]);
+                }
+                placed += r.Placed; wins += r.Total; snapped += r.Grouped;
+            }
+            Log.Write("organize: " + made.Count + " group(s) made of " + wins + " window(s), " + placed + " placed, " + snapped + " Windows snap group(s)");
+            return made.Count + (made.Count == 1 ? " group" : " groups") + " made of " + wins + " sessions, " + placed + " in place" +
+                   (snapped > 0 ? ", " + snapped + " as Windows snap groups" : "") + ". They are saved: rename, change or delete them like any group.";
         }
     }
 
@@ -2572,6 +3085,47 @@ namespace Brinback
                 }
                 case "frontClaude":
                     return Ok(Front.AllClaude());
+                case "search":
+                    return Resp.Json(200, Topics.Search(S(b, "q")));
+                case "organizePlan":
+                {
+                    var mons = Desk.Monitors();
+                    var screens = mons.OrderBy(m => m.X).Select(m => (object)new Dictionary<string, object> {
+                        { "i", m.Index }, { "name", m.Name }, { "primary", m.Primary }, { "w", m.W }, { "h", m.H } }).ToList();
+                    Topics.Poke();
+                    if (!Topics.Ready)
+                    {
+                        var st = Topics.Search("");
+                        return Resp.Json(200, new Dictionary<string, object> { { "reading", true }, { "read", st["read"] }, { "total", st["total"] }, { "screens", screens } });
+                    }
+                    string problem;
+                    var plan = Topics.Plan(mons, new HashSet<string>(L(b, "skip")), out problem);
+                    if (plan == null) return Resp.Json(200, new Dictionary<string, object> { { "problem", problem }, { "screens", screens } });
+                    return Resp.Json(200, new Dictionary<string, object> { { "screens", screens }, { "groups", plan.Select(p => (object)new Dictionary<string, object> {
+                        { "name", p.Name }, { "layout", p.Layout }, { "mon", p.Mon }, { "monName", mons.First(m => m.Index == p.Mon).Name },
+                        { "handles", p.Wins.Select(w => (object)w.Handle.ToString()).ToList() },
+                        { "titles", p.Wins.Select(w => (object)w.Title).ToList() } }).ToList() } });
+                }
+                case "organize":
+                {
+                    object gv;
+                    var open = Desk.List(Desk.Monitors());
+                    var plan = new List<Topics.Planned>();
+                    if (b.TryGetValue("groups", out gv) && gv is System.Collections.IEnumerable)
+                        foreach (var o in (System.Collections.IEnumerable)gv)
+                        {
+                            var g = o as Dictionary<string, object>;
+                            if (g == null) continue;
+                            var hs = L(g, "handles");
+                            var wins = hs.Select(h => open.FirstOrDefault(x => x.Handle.ToString() == h)).Where(x => x != null).ToList();
+                            if (wins.Count == 0) continue;
+                            // A window closed since the plan was shown: the rest still fill the screen.
+                            string layout = wins.Count == hs.Count ? S(g, "layout") : Topics.Shapes[Math.Min(4, wins.Count)];
+                            plan.Add(new Topics.Planned { Name = S(g, "name"), Layout = layout, Mon = I(g, "mon"), Wins = wins });
+                        }
+                    if (plan.Count == 0) return Fail(400, "None of those sessions are open any more.");
+                    return Ok(Topics.Apply(plan));
+                }
                 case "gather":
                 {
                     var hs = L(b, "handles");
@@ -2923,6 +3477,12 @@ namespace Brinback
         // afterwards keeps the result.
         public static Layouts.DeployResult Run(List<Win> wins, Shape shape, Mon m)
         {
+            return Layouts.Deploy(new Group { Id = "arrange", Name = shape.Name, Slots = Slots(wins, shape, m) });
+        }
+
+        // wins[i] into shape's box i on screen m.
+        public static List<Slot> Slots(List<Win> wins, Shape shape, Mon m)
+        {
             var slots = new List<Slot>();
             for (int i = 0; i < wins.Count; i++)
             {
@@ -2933,7 +3493,7 @@ namespace Brinback
                 s.X = x0; s.Y = y0; s.W = x1 - x0; s.H = y1 - y0; s.Max = shape.Max; s.Z = wins.Count - i;
                 slots.Add(s);
             }
-            return Layouts.Deploy(new Group { Id = "arrange", Name = shape.Name, Slots = slots });
+            return slots;
         }
     }
 
@@ -3526,6 +4086,7 @@ namespace Brinback
             else if (!string.IsNullOrEmpty(hk)) Log.Write("hotkey: " + Hotkey.Me.Current + " brings every Claude window to the front");
             TrayIcon = new Tray();
             Updater.Start();
+            Topics.Start();
             var auto = new AutoRestore();
             auto.Init();
             var tick = new System.Windows.Forms.Timer { Interval = 1500 };

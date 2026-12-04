@@ -77,7 +77,7 @@ ARRANGE = {
   "4": [dict(id="grid", name="Grid 2 x 2", boxes=[[0,0,.5,.5],[.5,0,.5,.5],[0,.5,.5,.5],[.5,.5,.5,.5]]), dict(id="columns", name="Four columns", boxes=[[0,0,.25,1],[.25,0,.25,1],[.5,0,.25,1],[.75,0,.25,1]]),
         dict(id="halfThree", name="Half and three stacked", boxes=[[0,0,.5,1],[.5,0,.5,T],[.5,T,.5,T],[.5,TT,.5,T]])],
 }
-STATE = dict(monitors=M, arrange=ARRANGE, windows=W, groups=G, detected=D, detectedAll=D, claudeFound=True, version="1.6.12", platform="windows",
+STATE = dict(monitors=M, arrange=ARRANGE, windows=W, groups=G, detected=D, detectedAll=D, claudeFound=True, version="1.6.13", platform="windows",
              update=dict(version="1.7.0", working=False, error=None) if "--update" in sys.argv else None,   # shows the Update button
             
              settings=dict(autoRestore=True, startWithWindows=True, keepSnaps=False, hotkey="Ctrl+Alt+Shift+C", hotkeyProblem=None))
@@ -89,7 +89,30 @@ class H(http.server.BaseHTTPRequestHandler):
         if self.path.startswith("/api/state"): return self.send(200, json.dumps(STATE), "application/json")
         # read on every request, so UI edits show on reload
         return self.send(200, UI_FILE.read_text(encoding="utf-8").replace("__TOKEN__", "demo"), "text/html; charset=utf-8")
-    def do_POST(self): return self.send(200, json.dumps(dict(ok=True, message="Demo - nothing moved.")), "application/json")
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
+        op = body.get("op")
+        if op == "search":   # what the sessions are about, made up: Brinback reads it from Claude's own files
+            q = (body.get("q") or "").lower()
+            said = {"Pitch outline": "... the investor pitch deck needs the market slide before Friday ...",
+                    "Market research": "... sizing the market for the pitch deck, three sources ...",
+                    "Release notes": "... release notes for the API refactor, what changed for users ..."}
+            res = [dict(h=w["h"], title=w["title"], hits=s.count(q.split()[0]) if q else 0, exact=q in s, named=False, folder="", snippet=s)
+                   for w in W for t, s in said.items() if w["title"] == t and q and all(x in s.lower() for x in q.split())]
+            return self.send(200, json.dumps(dict(results=res, reading=False, read=12, total=12)), "application/json")
+        if op == "organizePlan":
+            skip = set(body.get("skip") or [])
+            use = [m for m in sorted(M, key=lambda m: (not m["primary"], m["x"])) if m["name"] not in skip]
+            if not use: return self.send(200, json.dumps(dict(problem="Every screen is left out - tick at least one.", screens=M)), "application/json")
+            sets = [(["Website redesign", "Design system", "Copy review", "Analytics"], "Website · Design", "grid"),
+                    (["Market research", "Pitch outline", "Interview notes"], "Pitch · Market", "halfTwo"),
+                    (["API refactor", "Release notes"], "Release · API", "halves"),
+                    (["Mobile app", "Store listing", "Onboarding docs"], "Mobile · Store", "halfTwo")]
+            byt = {w["title"]: w for w in W}
+            groups = [dict(name=n, layout=l, mon=use[k % len(use)]["i"], monName=use[k % len(use)]["name"],
+                           handles=[byt[t]["h"] for t in ts], titles=ts) for k, (ts, n, l) in enumerate(sets)]
+            return self.send(200, json.dumps(dict(groups=groups, screens=M)), "application/json")
+        return self.send(200, json.dumps(dict(ok=True, message="Demo - nothing moved.")), "application/json")
     def log_message(self, *a): pass
 
 http.server.ThreadingHTTPServer(("127.0.0.1", 47398 if "--update" in sys.argv else 47399), H).serve_forever()

@@ -318,6 +318,36 @@
     background: var(--ink-3); border: 1px solid var(--line-3); border-left: 2px solid var(--signal); padding: 12px 18px; font: 400 12px/1.5 var(--mono); letter-spacing: .02em; max-width: 720px; }
   .toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
   .toast.err { border-left-color: #ff6b5b; }
+
+  /* ---------- search results: by name, then by what the session is about */
+  .swrap { position: relative; }
+  .sres { display: none; position: absolute; right: 0; top: 34px; z-index: 25; width: 520px; max-height: 64vh; overflow: auto;
+          background: var(--ink-2); border: 1px solid var(--line-3); box-shadow: 0 24px 60px rgba(0,0,0,.6); }
+  .sres.show { display: block; }
+  .sres .sh { padding: 12px 16px 8px; }
+  .sres .sr { padding: 9px 16px; border-top: 1px solid var(--line); cursor: pointer; }
+  .sres .sr.on, .sres .sr:hover { background: var(--ink-3); }
+  .sres .sr .t { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
+  .sres .sr .t .meta { white-space: nowrap; }
+  .sres .snip { color: var(--mute); font-size: 12px; margin-top: 3px; line-height: 1.4; }
+  .sres mark { background: none; color: var(--signal); }
+  .sres .sf { padding: 10px 16px; border-top: 1px solid var(--line); color: var(--mute-2); font-size: 12px; }
+
+  /* ---------- organize sessions */
+  .modal.org { width: min(860px, 94vw); max-height: 90vh; overflow: auto; }
+  .orgscr { display: flex; flex-wrap: wrap; gap: 8px 16px; align-items: center; margin: 14px 0 6px; }
+  .orgscr label { display: flex; gap: 6px; align-items: center; font-size: 13px; cursor: pointer; }
+  .orgscr label i { color: var(--mute-2); font-style: normal; font-size: 11px; }
+  .orglist { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; margin: 8px 0 22px; }
+  .orgg { border: 1px solid var(--line-2); padding: 12px; display: grid; grid-template-columns: 64px 1fr; gap: 12px; }
+  .orgg svg { width: 64px; height: auto; }
+  .orgg rect { fill: #3a3a3f; }
+  .orgg rect.first { fill: var(--signal); }
+  .orgg text { font: 600 9px var(--mono); fill: var(--mute); }
+  .orgg text.f { fill: #0e0e10; }
+  .orgg .orgn { font-weight: 500; }
+  .orgg ol { margin: 6px 0 0; padding-left: 18px; font-size: 12px; color: var(--mute); }
+  .orgg ol i { color: var(--signal); font-style: normal; font-size: 11px; }
   .offline { position: fixed; inset: 58px 0 0 0; display: none; place-items: center; background: rgba(10,10,10,.85); z-index: 50; color: var(--mute); }
   .offline.show { display: grid; }
   .access { position: fixed; left: 50%; top: 70px; transform: translateX(-50%); z-index: 45; display: none; align-items: center; gap: 18px;
@@ -360,7 +390,7 @@
         <button class="btn ghost" id="backAll" style="height:26px;padding:0 10px;display:none" title="Esc">&larr; Everything</button>
         <span class="legend cap"><span class="lg g" id="lgG"></span><span class="lg" id="lgU"></span></span>
         <div class="spacer"></div>
-        <input class="search" id="search" placeholder="Search windows  ( / )" autocomplete="off" spellcheck="false">
+        <div class="swrap"><input class="search" id="search" placeholder="Search name or topic  ( / )" autocomplete="off" spellcheck="false"><div class="sres" id="sres"></div></div>
         <div class="seg" id="filter" title="Which windows to show"><button data-f="all">All</button><button data-f="grouped">Grouped</button><button data-f="loose">Not grouped</button></div>
         <div class="seg" id="scope"><button data-s="claude">Claude</button><button data-s="all">All apps</button></div>
         <div class="seg" id="zoom" title="With a group or layout selected: show only its screens, larger"><button data-z="fit">Zoom</button><button data-z="all">All screens</button></div>
@@ -574,6 +604,7 @@ function render() {
   const editing = document.activeElement && document.activeElement.closest && document.activeElement.closest("#detail") &&
                   /INPUT|SELECT/.test(document.activeElement.tagName);
   if (!editing) renderDetail();
+  renderSearch();
 }
 
 function renderGroups() {
@@ -780,7 +811,7 @@ function slotVis(sl) {
   return { x: sl.x + b, y: sl.y, w: sl.w - 2 * b, h: sl.h2 - b };
 }
 const isMac = () => !!S && S.platform === "mac";
-const matches = w => !query || (w.title || "").toLowerCase().includes(query);
+const matches = w => !query || (w.title || "").toLowerCase().includes(query) || topicHits().has(w.h);
 const passes = (w, st) => (filter === "all" || (filter === "grouped") === (st.k !== "u")) && matches(w);
 
 // The screens the current selection is on.
@@ -1052,7 +1083,8 @@ function renderDetail() {
         '<button class="btn" id="showPicked"' + (n ? "" : " disabled") + ' title="Bring them to the front and outline them on your screens for a moment">Show on screen</button>' +
         (n ? '<button class="btn ghost" id="clearPicked">Clear</button>' : '') +
         (!n && S.platform !== "mac" ? '<button class="btn" id="frontClaude" title="Every Claude window on top, minimized ones restored - also in the tray menu">All Claude to front</button>' + hotkeyChip() +
-          '<button class="btn" id="gatherAll" title="Every Claude window and every window of a saved group: small, stacked in one spot on the main screen, out of its snap group - a fresh start to arrange them again">Stack all on main</button>' : '') +
+          '<button class="btn" id="gatherAll" title="Every Claude window and every window of a saved group: small, stacked in one spot on the main screen, out of its snap group - a fresh start to arrange them again">Stack all on main</button>' +
+          '<button class="btn" id="organize" title="Open Claude sessions in groups by what they are about, each group filling one screen - you see the plan first">Organize sessions</button>' : '') +
       '</div></div>' + arrangeBlock() +
       (rows.length
         ? '<div class="wl">' + rows.map(w => {
@@ -1208,8 +1240,134 @@ $("#zoom").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   zoomAll = b.dataset.z === "all"; localStorage.setItem("wg.zoomAll", zoomAll ? "1" : "0"); render();
 });
-$("#search").addEventListener("input", e => { query = e.target.value.trim().toLowerCase(); render(); });
-$("#search").addEventListener("keydown", e => { if (e.key === "Escape") { e.target.value = ""; query = ""; e.target.blur(); render(); e.stopPropagation(); } });
+// ------------------------------------------------------------------ organize sessions
+// The server proposes groups of two to four sessions that belong together, each filling one
+// screen; screens left out here (remembered) get none. Nothing moves until "Make these groups".
+function openOrganize() {
+  const v = document.createElement("div");
+  v.className = "veil";
+  v.innerHTML = '<div class="modal org"><div class="dtitle" style="font-size:22px">Organize sessions</div><div id="orgBody"><p>Looking at your sessions …</p></div>' +
+    '<div class="row2"><button class="btn ghost" data-a="0">Cancel</button><button class="btn primary" data-a="1" disabled>Make these groups</button></div></div>';
+  document.body.appendChild(v);
+  const body = v.querySelector("#orgBody"), go = v.querySelector('[data-a="1"]');
+  let skip; try { skip = new Set(JSON.parse(localStorage.getItem("wg.orgSkip") || "[]")); } catch (e) { skip = new Set(); }
+  let plan = null, closed = false, seq = 0;
+  const close = () => { closed = true; v.remove(); };
+  const shapeOf = g => ((S.arrange || {})[g.handles.length] || []).find(s => s.id === g.layout);
+  async function refresh() {
+    const my = ++seq;
+    let j;
+    try { j = await act("organizePlan", { skip: [...skip] }); } catch (e) { if (!closed) body.innerHTML = '<p>' + esc(e.message) + '</p>'; return; }
+    if (closed || my !== seq) return;
+    const screens = '<div class="orgscr"><span class="cap">Screens to use</span>' + (j.screens || []).map(s =>
+      '<label><input type="checkbox" data-scr="' + esc(s.name) + '"' + (skip.has(s.name) ? '' : ' checked') + '>' + esc(s.name) +
+      ' <i>' + s.w + '&times;' + s.h + (s.primary ? ' &middot; main' : '') + '</i></label>').join("") + '</div>';
+    plan = null; go.disabled = true;
+    if (j.reading) { body.innerHTML = screens + '<p>Reading what was said in your sessions &hellip; ' + j.read + ' of ' + j.total + '</p>'; setTimeout(() => { if (!closed && my === seq) refresh(); }, 1500); return; }
+    if (j.problem) { body.innerHTML = screens + '<p>' + esc(j.problem) + '</p>'; return; }
+    plan = j.groups; go.disabled = !plan.length;
+    const n = plan.reduce((a, g) => a + g.handles.length, 0);
+    body.innerHTML = screens +
+      '<p>' + plural(n, "session") + ' in ' + plural(plan.length, "group") + ', put together by what was said in them, their names and their project folder. ' +
+      'Each group fills one screen with nothing left empty; with three, the main one - the session with the most in it - takes half. ' +
+      'They are saved as groups, so you can rename or change them after.</p>' +
+      '<div class="orglist">' + plan.map(g => {
+        const sh = shapeOf(g);
+        return '<div class="orgg">' + (sh ? shapeSvg(sh.boxes) : '') + '<div><div class="orgn">' + esc(g.name) + '</div>' +
+          '<div class="meta">' + esc(g.monName) + (sh ? ' &middot; ' + esc(sh.name) : '') + '</div>' +
+          '<ol>' + g.titles.map((t, i) => '<li>' + esc(t) + (i === 0 && g.titles.length === 3 ? ' <i>main</i>' : '') + '</li>').join("") + '</ol></div></div>';
+      }).join("") + '</div>';
+  }
+  v.addEventListener("change", e => {
+    const s = e.target.getAttribute("data-scr"); if (s == null) return;
+    if (e.target.checked) skip.delete(s); else skip.add(s);
+    try { localStorage.setItem("wg.orgSkip", JSON.stringify([...skip])); } catch (err) { }
+    refresh();
+  });
+  v.addEventListener("click", async e => {
+    const a = e.target.getAttribute("data-a");
+    if (e.target === v || a === "0") { close(); return; }
+    if (a === "1" && plan) {
+      go.disabled = true; go.textContent = "Organizing …";
+      try { await run("organize", { groups: plan }); } catch (err) { }
+      close();
+    }
+  });
+  refresh();
+}
+
+// ------------------------------------------------------------------ search
+// As you type: windows whose name has it, then Claude sessions that talk about it (the server
+// reads what was said in each). A click, or Enter, brings that window to the front.
+let sData = null, sSeq = 0, sTimer = null, sSel = 0;
+function topicHits() { return new Set(sData && sData.q === query ? sData.results.map(r => r.h) : []); }
+async function fetchSearch() {
+  const q = query, seq = ++sSeq;
+  if (q.length < 2) { sData = null; renderSearch(); return; }
+  try {
+    const j = await act("search", { q });
+    if (seq !== sSeq || q !== query) return;
+    sData = Object.assign({ q }, j);
+    render();
+    if (j.reading) sTimer = setTimeout(fetchSearch, 1500);      // more results as sessions are read
+  } catch (e) { /* the next keystroke tries again */ }
+}
+function hl(text, q) {
+  const t = String(text || ""), low = t.toLowerCase(), words = [q].concat(q.split(/\s+/)).filter(w => w.length > 1);
+  const marks = [];
+  for (const w of words) for (let i = low.indexOf(w); i >= 0; i = low.indexOf(w, i + w.length)) marks.push([i, i + w.length]);
+  marks.sort((a, b) => a[0] - b[0]);
+  let out = "", at = 0;
+  for (const [a, b] of marks) { if (a < at) continue; out += esc(t.slice(at, a)) + "<mark>" + esc(t.slice(a, b)) + "</mark>"; at = b; }
+  return out + esc(t.slice(at));
+}
+function searchRows() {
+  if (!query) return [];
+  const rank = w => { const t = (w.title || "").toLowerCase(); return t === query ? 0 : t.startsWith(query) ? 1 : 2; };
+  const named = winsInScope().filter(w => (w.title || "").toLowerCase().includes(query)).sort((a, b) => rank(a) - rank(b) || a.z - b.z);
+  const seen = new Set(named.map(w => w.h));
+  const topic = (sData && sData.q === query ? sData.results : []).filter(r => !seen.has(r.h) && winByH(r.h));
+  return named.map(w => ({ h: w.h, title: w.title, why: w.min ? "name · minimized" : "name" }))
+    .concat(topic.map(r => ({ h: r.h, title: r.title, snippet: r.snippet,
+      why: (r.named ? (r.folder && r.folder.toLowerCase().includes(query) ? "project " + r.folder : "earlier name") : "") +
+           (r.hits ? (r.named ? " · " : "") + (r.exact ? "said " + r.hits + "×" : "all words, " + r.hits + "×") : "") })));
+}
+function renderSearch() {
+  const el = $("#sres"), input = $("#search");
+  if (!S || !query || document.activeElement !== input) { el.classList.remove("show"); return; }
+  const rows = searchRows();
+  if (sSel >= rows.length) sSel = Math.max(0, rows.length - 1);
+  const reading = sData && sData.q === query && sData.reading;
+  const foot = query.length < 2 ? "Type one more letter to search what sessions are about."
+             : reading ? "Reading what was said in your sessions … " + sData.read + " of " + sData.total + " - more results as they come in."
+             : !rows.length ? "No window is called that, and no open Claude session talks about it." : "";
+  setHTML(el, (rows.length ? '<div class="sh cap">' + plural(rows.length, "match", "matches") + ' &middot; click or Enter brings it to the front</div>' : '') +
+    rows.map((r, i) => '<div class="sr' + (i === sSel ? " on" : "") + '" data-sh="' + r.h + '"><div class="t"><span>' + hl(r.title, query) + '</span>' +
+      '<span class="meta">' + esc(r.why) + ' &middot; ' + esc(monName((winByH(r.h) || {}).mon)) + '</span></div>' +
+      (r.snippet ? '<div class="snip">' + hl(r.snippet, query) + '</div>' : '') + '</div>').join("") +
+    (foot ? '<div class="sf">' + esc(foot) + '</div>' : ''));
+  el.classList.add("show");
+}
+function frontFromSearch(h) { if (h) run("frontWindow", { handle: h }); }
+$("#sres").addEventListener("mousedown", e => e.preventDefault());        // keeps the box open and focused
+$("#sres").addEventListener("click", e => { const r = e.target.closest("[data-sh]"); if (r) frontFromSearch(r.getAttribute("data-sh")); });
+$("#search").addEventListener("input", e => {
+  query = e.target.value.trim().toLowerCase(); sSel = 0;
+  clearTimeout(sTimer); sTimer = setTimeout(fetchSearch, 120);
+  render();
+});
+$("#search").addEventListener("focus", () => renderSearch());
+$("#search").addEventListener("blur", () => $("#sres").classList.remove("show"));
+$("#search").addEventListener("keydown", e => {
+  if (e.key === "Escape") { e.target.value = ""; query = ""; sData = null; e.target.blur(); render(); e.stopPropagation(); return; }
+  const rows = searchRows();
+  if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+    e.preventDefault(); if (!rows.length) return;
+    sSel = (sSel + (e.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length; renderSearch();
+    const on = $("#sres .sr.on"); if (on) on.scrollIntoView({ block: "nearest" });
+  }
+  if (e.key === "Enter" && rows[sSel]) { e.preventDefault(); frontFromSearch(rows[sSel].h); }
+});
 document.addEventListener("keydown", e => {
   if (e.key === "/" && !/INPUT|SELECT|TEXTAREA/.test((document.activeElement || {}).tagName || "")) { e.preventDefault(); $("#search").focus(); }
 });
@@ -1361,6 +1519,7 @@ $("#detail").addEventListener("click", async e => {
   if (id === "showPicked") run("overlayHandles", { handles: [...picked], label: "Picked" });
   if (id === "frontPicked") run("frontHandles", { handles: [...picked] });
   if (id === "frontClaude") run("frontClaude");
+  if (id === "organize") openOrganize();
   if (id === "gatherAll" && await confirmBox("Stack all on the main screen?",
       "Every Claude window and every window of a saved group goes to the main screen: small, all in one spot, out of its snap group, so each is easy to drag. Your saved groups are not changed.",
       "Stack them")) run("gather");
