@@ -51,7 +51,7 @@ namespace Brinback
     // compares it with the tag of the latest release.
     static class AppInfo
     {
-        public const string Version = "1.6.11";
+        public const string Version = "1.6.12";
         public const string Repo = "Balkaris-ch/brinback";
     }
 
@@ -1388,7 +1388,8 @@ namespace Brinback
             return res;
         }
 
-        static readonly object deployGate = new object();
+        // Held while windows are being moved and snapped; Gather waits for it too.
+        public static readonly object DeployGate = new object();
 
         public static DeployResult Deploy(Group g) { return Deploy(g, false, null); }
         public static DeployResult Deploy(Group g, bool snapOnly) { return Deploy(g, snapOnly, null); }
@@ -1400,7 +1401,7 @@ namespace Brinback
         // one of them is formed again even though nothing has moved.
         public static DeployResult Deploy(Group g, bool snapOnly, HashSet<long> regroup)
         {
-            lock (deployGate)
+            lock (DeployGate)
             {
                 Snapper.Busy = true;
                 try
@@ -1868,6 +1869,68 @@ namespace Brinback
             return (wins.Count == 1 ? "1 Claude window" : wins.Count + " Claude windows") + " in front" +
                    (wasMin.Count > 0 ? ", " + wasMin.Count + " of them restored" : "") +
                    (regrouped > 0 ? ", " + (regrouped == 1 ? "a snap group" : regrouped + " snap groups") + " formed again" : "") + ".";
+        }
+    }
+
+    // A fresh start after the screens changed (a new graphics driver, a new monitor): every Claude
+    // window and every window of a saved group, out of its snap group, all at one small size in
+    // one spot on the main screen, stacked. Each is then easy to drag anywhere. Saved groups are
+    // not touched.
+    static class Gather
+    {
+        // only: handles to gather instead of all (tests use it, so they never move real windows).
+        public static string Run(HashSet<string> only)
+        {
+            var mons = Desk.Monitors();
+            var m = mons.FirstOrDefault(x => x.Primary) ?? mons.FirstOrDefault();
+            if (m == null) return "No screen found.";
+            var open = Desk.List(mons);
+            var order = new List<Win>();
+            Action<Win> add = w => { if (w != null && !order.Any(o => o.Handle == w.Handle)) order.Add(w); };
+            if (only != null)
+                foreach (var w in open.Where(w => only.Contains(w.Handle.ToString())).OrderBy(w => w.Title)) add(w);
+            else
+            {
+                // Group by group, so the windows that belonged together lie next to each other in the pile.
+                List<Group> gs;
+                lock (Store.Gate) gs = Store.D.Groups.ToList();
+                var titles = Claude.Titles();
+                foreach (var g in gs)
+                    foreach (var x in Layouts.Resolve(g, open, titles, mons).Where(x => x.Window != null)) add(x.Window);
+                foreach (var w in open.Where(w => w.IsClaude).OrderBy(w => w.Title)) add(w);
+            }
+            if (order.Count == 0) return only != null ? "Those windows are not open any more." : "No Claude window or saved group is open.";
+
+            int w0 = (int)(m.WW * 0.4), h0 = (int)(m.WH * 0.6);
+            int x0 = m.WX + (m.WW - w0) / 2, y0 = m.WY + (m.WH - h0) / 2;
+            int unsnapped = 0, placed = 0;
+            lock (Layouts.DeployGate)                 // never while a deploy or arrange is moving windows
+            {
+                Snapper.Busy = true;                  // auto-restore and snap keeping hold off meanwhile
+                try
+                {
+                    // Last first, so the first window ends on top of the pile.
+                    for (int i = order.Count - 1; i >= 0; i--)
+                    {
+                        var hw = new IntPtr(order[i].Handle);
+                        if (!N.IsWindow(hw)) continue;
+                        // Restoring takes a window out of its snap and snap group; moving alone does not.
+                        if (N.IsArranged(hw) || N.IsZoomed(hw) || N.IsIconic(hw))
+                        {
+                            if (N.IsArranged(hw)) unsnapped++;
+                            N.ShowWindow(hw, N.SW_RESTORE);
+                            Thread.Sleep(120);
+                        }
+                        if (Desk.Place(order[i].Handle, x0, y0, w0, h0, false)) placed++;
+                        Desk.Raise(order[i].Handle);
+                    }
+                }
+                finally { Snapper.Busy = false; }
+            }
+            Log.Write("gather: " + placed + " window(s) stacked on " + m.Name + ", " + unsnapped + " taken out of snap");
+            return (placed == 1 ? "1 window" : placed + " windows") + " stacked on " + m.Name + ", small and not snapped" +
+                   (unsnapped > 0 ? " (" + unsnapped + " taken out of their snap groups)" : "") +
+                   ". Drag them where you want them. Your saved groups are unchanged.";
         }
     }
 
@@ -2509,6 +2572,11 @@ namespace Brinback
                 }
                 case "frontClaude":
                     return Ok(Front.AllClaude());
+                case "gather":
+                {
+                    var hs = L(b, "handles");
+                    return Ok(Gather.Run(hs.Count > 0 ? new HashSet<string>(hs) : null));
+                }
                 case "frontHandles":
                 {
                     // Picked windows, or a layout found on screen, on top - in their own stacking
@@ -3114,6 +3182,18 @@ namespace Brinback
                 });
             };
             menu.Items.Add(claude);
+            var gather = new ToolStripMenuItem("Stack all on main screen, unsnapped");
+            gather.Click += delegate
+            {
+                if (MessageBox.Show("Every Claude window and every window of a saved group goes to the main screen: small, stacked in one spot, out of its snap group. Saved groups are not changed.",
+                        "Stack all on main screen", MessageBoxButtons.OKCancel, MessageBoxIcon.None) != DialogResult.OK) return;
+                ThreadPool.QueueUserWorkItem(delegate
+                {
+                    string said = Gather.Run(null);
+                    App.OnUi(() => icon.ShowBalloonTip(3500, "Brinback", said, ToolTipIcon.None));
+                });
+            };
+            menu.Items.Add(gather);
             menu.Items.Add(new ToolStripSeparator());
             menu.Items.Add(new ToolStripMenuItem("DEPLOY") { Enabled = false, Font = new Font("Segoe UI", 8f) });
             List<Group> groups;

@@ -1051,7 +1051,8 @@ function renderDetail() {
         '<button class="btn" id="frontPicked"' + (n ? "" : " disabled") + ' title="Bring them on top of everything, ready to use">Bring to front</button>' +
         '<button class="btn" id="showPicked"' + (n ? "" : " disabled") + ' title="Bring them to the front and outline them on your screens for a moment">Show on screen</button>' +
         (n ? '<button class="btn ghost" id="clearPicked">Clear</button>' : '') +
-        (!n && S.platform !== "mac" ? '<button class="btn" id="frontClaude" title="Every Claude window on top, minimized ones restored - also in the tray menu">All Claude to front</button>' + hotkeyChip() : '') +
+        (!n && S.platform !== "mac" ? '<button class="btn" id="frontClaude" title="Every Claude window on top, minimized ones restored - also in the tray menu">All Claude to front</button>' + hotkeyChip() +
+          '<button class="btn" id="gatherAll" title="Every Claude window and every window of a saved group: small, stacked in one spot on the main screen, out of its snap group - a fresh start to arrange them again">Stack all on main</button>' : '') +
       '</div></div>' + arrangeBlock() +
       (rows.length
         ? '<div class="wl">' + rows.map(w => {
@@ -1360,6 +1361,9 @@ $("#detail").addEventListener("click", async e => {
   if (id === "showPicked") run("overlayHandles", { handles: [...picked], label: "Picked" });
   if (id === "frontPicked") run("frontHandles", { handles: [...picked] });
   if (id === "frontClaude") run("frontClaude");
+  if (id === "gatherAll" && await confirmBox("Stack all on the main screen?",
+      "Every Claude window and every window of a saved group goes to the main screen: small, all in one spot, out of its snap group, so each is easy to drag. Your saved groups are not changed.",
+      "Stack them")) run("gather");
   if (id === "hotkey") { hkRec = !hkRec; renderDetail(); }
   const am = e.target.closest("[data-amon]");
   if (am) { arrMon = +am.getAttribute("data-amon"); renderDetail(); return; }

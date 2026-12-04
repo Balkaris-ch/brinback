@@ -70,6 +70,10 @@ other app's windows too.
   and forms a saved snap layout again if one of its windows was minimized. Click the shortcut
   next to the button to change it (Backspace turns it off). Not plain Ctrl+Alt+letter by default:
   on Swiss and German keyboards that is AltGr, which types characters.
+- **Stack all on main.** A fresh start when the screens changed under you (a new graphics
+  driver, a new monitor): every Claude window and every window of a saved group goes to the main
+  screen, small and stacked in one spot, out of its snap group, so each is easy to drag where it
+  belongs. Saved groups stay as they are. In the window and the tray menu.
 - **Bring to front, minimize.** Bring a group's windows on top of everything without moving
   them - the quick answer to two groups stacked on one screen - or minimize them all.
   Double-click any window on the map to bring just that one to the front.
