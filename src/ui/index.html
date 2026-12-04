@@ -329,7 +329,10 @@
   .sres .sr.on, .sres .sr:hover { background: var(--ink-3); }
   .sres .sr .t { display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
   .sres .sr .t .meta { white-space: nowrap; }
-  .sres .snip { color: var(--mute); font-size: 12px; margin-top: 3px; line-height: 1.4; }
+  .sres .ab { color: var(--paper); opacity: .85; font-size: 12.5px; margin-top: 5px; line-height: 1.4; }
+  .sres .ab.need { color: var(--amber); opacity: 1; margin-top: 2px; }
+  .sres .snip { color: var(--mute); font-size: 12px; margin-top: 5px; line-height: 1.4; padding-left: 8px; border-left: 2px solid var(--line);
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .sres mark { background: none; color: var(--signal); }
   .sres .sub { font: 500 10px/1.3 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute-2); margin-top: 4px; }
   .sres .sub .g { color: var(--paper); } .sres .sub .s { color: var(--mute); } .sres .sub .u { color: var(--amber); }
@@ -1307,13 +1310,14 @@ function openOrganize() {
 // ------------------------------------------------------------------ search
 // As you type: windows whose name has it, then Claude sessions that talk about it (the server
 // reads what was said in each). A click, or Enter, brings that window to the front.
-let sData = null, sSeq = 0, sTimer = null, sSel = 0;
+let sData = null, sSeq = 0, sTimer = null, sSel = 0, sAbout = {};
 function topicHits() { return new Set(sData && sData.q === query ? sData.results.map(r => r.h) : []); }
 async function fetchSearch() {
   const q = query, seq = ++sSeq;
-  if (q.length < 2) { sData = null; renderSearch(); return; }
+  if (!q) { sData = null; renderSearch(); return; }
   try {
     const j = await act("search", { q });
+    if (j.about) sAbout = j.about;            // what each open session did last - shown on every result
     if (seq !== sSeq || q !== query) return;
     sData = Object.assign({ q }, j);
     render();
@@ -1366,13 +1370,19 @@ function renderSearch() {
               : st.k === "s" ? '<span class="s">snap group &middot; not saved</span>' : '<span class="u">not grouped</span>';
     return '<div class="sub">' + grp + (w.active ? ' &middot; <span' + (isOld(w.active) ? ' class="old"' : '') + '>' + esc(ago(w.active)) + '</span>' : '') + '</div>';
   };
+  // Where the session stands: the Claude app's own line on its last turn, or the start of Claude's last answer.
+  const about = h => {
+    const a = sAbout[h]; if (!a) return "";
+    return (a.status ? '<div class="ab">' + hl(a.status, query) + '</div>' : a.last ? '<div class="ab">' + hl(a.last, query) + '</div>' : '') +
+      (a.needs ? '<div class="ab need">Waiting on you: ' + hl(a.needs, query) + '</div>' : '');
+  };
   const foot = query.length < 2 ? "Type one more letter to search what sessions are about."
              : reading ? "Reading what was said in your sessions … " + sData.read + " of " + sData.total + " - more results as they come in."
              : !rows.length ? "No window is called that, and no open Claude session talks about it." : "";
   setHTML(el, (rows.length ? '<div class="sh cap">' + plural(rows.length, "match", "matches") + ' &middot; click or Enter brings it to the front</div>' : '') +
     rows.map((r, i) => '<div class="sr' + (i === sSel ? " on" : "") + '" data-sh="' + r.h + '"><div class="t"><span>' + hl(r.title, query) + '</span>' +
-      '<span class="meta">' + esc(r.why) + ' &middot; ' + esc(monName((winByH(r.h) || {}).mon)) + '</span></div>' + sub(r.h) +
-      (r.snippet ? '<div class="snip">' + hl(r.snippet, query) + '</div>' : '') + '</div>').join("") +
+      '<span class="meta">' + esc(r.why) + ' &middot; ' + esc(monName((winByH(r.h) || {}).mon)) + '</span></div>' + sub(r.h) + about(r.h) +
+      (r.snippet ? '<div class="snip" title="Where it was said">' + hl(r.snippet, query) + '</div>' : '') + '</div>').join("") +
     (foot ? '<div class="sf">' + esc(foot) + '</div>' : ''));
   el.classList.add("show");
 }

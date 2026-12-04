@@ -81,7 +81,7 @@ ARRANGE = {
   "4": [dict(id="grid", name="Grid 2 x 2", boxes=[[0,0,.5,.5],[.5,0,.5,.5],[0,.5,.5,.5],[.5,.5,.5,.5]]), dict(id="columns", name="Four columns", boxes=[[0,0,.25,1],[.25,0,.25,1],[.5,0,.25,1],[.75,0,.25,1]]),
         dict(id="halfThree", name="Half and three stacked", boxes=[[0,0,.5,1],[.5,0,.5,T],[.5,T,.5,T],[.5,TT,.5,T]])],
 }
-STATE = dict(monitors=M, arrange=ARRANGE, windows=W, groups=G, detected=D, detectedAll=D, claudeFound=True, version="1.6.14", platform="windows",
+STATE = dict(monitors=M, arrange=ARRANGE, windows=W, groups=G, detected=D, detectedAll=D, claudeFound=True, version="1.6.15", platform="windows",
              update=dict(version="1.7.0", working=False, error=None) if "--update" in sys.argv else None,   # shows the Update button
             
              settings=dict(autoRestore=True, startWithWindows=True, keepSnaps=False, hotkey="Ctrl+Alt+Shift+C", hotkeyProblem=None))
@@ -102,8 +102,16 @@ class H(http.server.BaseHTTPRequestHandler):
                     "Market research": "... sizing the market for the pitch deck, three sources ...",
                     "Release notes": "... release notes for the API refactor, what changed for users ..."}
             res = [dict(h=w["h"], title=w["title"], hits=s.count(q.split()[0]) if q else 0, exact=q in s, named=False, folder="", snippet=s)
-                   for w in W for t, s in said.items() if w["title"] == t and q and all(x in s.lower() for x in q.split())]
-            return self.send(200, json.dumps(dict(results=res, reading=False, read=12, total=12)), "application/json")
+                   for w in W for t, s in said.items() if w["title"] == t and q and len(q) > 1 and all(x in s.lower() for x in q.split())]
+            # The line the Claude app keeps on how each session's last turn ended, made up.
+            last = {"Pitch outline": ("Market slide drafted, two numbers still to check", "confirm the market size source"),
+                    "Market research": ("Three market sources compared in a table", None),
+                    "Release notes": ("Release notes written for the API refactor", None),
+                    "Website redesign": ("New home page layout ready for review", "pick one of the two hero images"),
+                    "Mobile app": ("Login screen fixed, build passes", None),
+                    "Onboarding docs": ("First two onboarding pages written", None)}
+            about = {w["h"]: dict(status=st, needs=nd, cat="blocked" if nd else "completed", last=None) for w in W for t, (st, nd) in last.items() if w["title"] == t}
+            return self.send(200, json.dumps(dict(results=res, about=about, reading=False, read=12, total=12)), "application/json")
         if op == "organizePlan":
             skip = set(body.get("skip") or [])
             use = [m for m in sorted(M, key=lambda m: (not m["primary"], m["x"])) if m["name"] not in skip]

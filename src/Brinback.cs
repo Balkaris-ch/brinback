@@ -52,7 +52,7 @@ namespace Brinback
     // compares it with the tag of the latest release.
     static class AppInfo
     {
-        public const string Version = "1.6.14";
+        public const string Version = "1.6.15";
         public const string Repo = "Balkaris-ch/brinback";
     }
 
@@ -941,6 +941,8 @@ namespace Brinback
             public StringBuilder Raw = new StringBuilder();
             public string low;
             public long Active;
+            public string Status, Needs, Cat;                    // the Claude app's own line on how the last turn ended
+            public string Last;                                  // else: the start of Claude's last answer
             public string Low { get { if (low == null) low = Raw.ToString().ToLowerInvariant(); return low; } }   // same length as Raw
         }
 
@@ -1100,8 +1102,13 @@ namespace Brinback
             try { folder = Path.GetFileName(cwd.TrimEnd('\\', '/')) ?? ""; } catch { }
             long active = 0; object a;
             if (m.TryGetValue("lastActivityAt", out a) && a != null) try { active = Convert.ToInt64(a); } catch { }
+            // The line the Claude app's sidebar shows for the session: what its last turn did.
+            object ps; var sum = m.TryGetValue("postTurnSummary", out ps) ? ps as Dictionary<string, object> : null;
             lock (gate)
             {
+                d.Status = sum == null ? null : Claude.Str(sum, "status_detail");
+                d.Needs = sum == null ? null : Claude.Str(sum, "needs_action");
+                d.Cat = sum == null ? null : Claude.Str(sum, "status_category");
                 d.Names = string.Join("\n", names).ToLowerInvariant(); d.Folder = folder; d.Active = active;
                 foreach (var k in new[] { "cliSessionId", "lastAssistantCliSessionId" })
                 {
@@ -1121,6 +1128,7 @@ namespace Brinback
             if (len < from) { lock (gate) d.Done[path] = len; return 0; }
             if (len == from) return 0;
             var chunk = new StringBuilder();
+            string last = null;
             long done = from, pos = from;
             using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
             {
@@ -1134,29 +1142,40 @@ namespace Brinback
                     for (int i = 0; i < n; i++)
                     {
                         if (buf[i] != (byte)'\n') continue;
-                        if (!skip) { line.Write(buf, s, i - s); Take(line.GetBuffer(), (int)line.Length, chunk); }
+                        if (!skip) { line.Write(buf, s, i - s); Take(line.GetBuffer(), (int)line.Length, chunk, ref last); }
                         line.SetLength(0); skip = false; s = i + 1; done = pos + i + 1;
                     }
                     if (!skip) { line.Write(buf, s, n - s); if (line.Length > MaxLine) { skip = true; line.SetLength(0); } }
                     pos += n;
-                    if (chunk.Length > 64 * 1024) Flush(d, path, chunk, done);
+                    if (chunk.Length > 64 * 1024) { Flush(d, path, chunk, done, last); last = null; }
                 }
             }
-            Flush(d, path, chunk, done);
+            Flush(d, path, chunk, done, last);
             return done - from;
         }
 
-        static void Flush(Doc d, string path, StringBuilder chunk, long done)
+        static void Flush(Doc d, string path, StringBuilder chunk, long done, string last)
         {
-            lock (gate) { if (chunk.Length > 0) { d.Raw.Append(chunk); d.low = null; } d.Done[path] = done; }
+            lock (gate) { if (chunk.Length > 0) { d.Raw.Append(chunk); d.low = null; } d.Done[path] = done; if (last != null) d.Last = last; }
             chunk.Clear();
+        }
+
+        // The start of an answer, as one plain line: no markdown marks, at most about two lines' worth.
+        static string Gist(string t)
+        {
+            string body = Regex.Replace(t, @"^#+ .*$", "", RegexOptions.Multiline);     // a heading says less than the text under it
+            if (body.Trim().Length > 0) t = body;
+            t = Regex.Replace(Regex.Replace(t, @"\*\*|__|`|^#+\s*|^\s*[-*]\s+", "", RegexOptions.Multiline), @"\s+", " ").Trim();
+            if (t.Length <= 160) return t;
+            int cut = t.LastIndexOf(' ', 158);
+            return t.Substring(0, cut > 80 ? cut : 158) + "\u2026";
         }
 
         static readonly Regex MetaBlock = new Regex(@"<(system-reminder|task-notification|local-command-stdout|local-command-stderr|local-command-caveat|command-message|command-args|side-sessions-event|ci-monitor-event|user-prompt-submit-hook)\b[^>]*>.*?</\1>", RegexOptions.Singleline | RegexOptions.Compiled);
         static readonly Regex Tag = new Regex(@"</?[A-Za-z][\w\-]*(\s[^<>]*)?>", RegexOptions.Compiled);
 
         // One line of a conversation: keep it when it is something typed or answered.
-        static void Take(byte[] b, int len, StringBuilder into)
+        static void Take(byte[] b, int len, StringBuilder into, ref string last)
         {
             if (len < 40 || len > MaxLine) return;
             string s = Encoding.UTF8.GetString(b, 0, len);
@@ -1170,24 +1189,27 @@ namespace Brinback
             object mo, c;
             var msg = o.TryGetValue("message", out mo) ? mo as Dictionary<string, object> : null;
             if (msg == null || !msg.TryGetValue("content", out c) || c == null) return;
-            if (c is string) Add((string)c, into);
+            string said = null;
+            if (c is string) said = Add((string)c, into);
             else if (c is System.Collections.IEnumerable)
                 foreach (var part in (System.Collections.IEnumerable)c)
                 {
                     var pd = part as Dictionary<string, object>;
-                    if (pd != null && Claude.Str(pd, "type") == "text") Add(Claude.Str(pd, "text"), into);
+                    if (pd != null && Claude.Str(pd, "type") == "text") said = Add(Claude.Str(pd, "text"), into) ?? said;
                 }
+            if (type == "assistant" && said != null) last = Gist(said);
         }
 
         static bool Flag(Dictionary<string, object> o, string k) { object v; return o.TryGetValue(k, out v) && v is bool && (bool)v; }
 
-        static void Add(string t, StringBuilder into)
+        static string Add(string t, StringBuilder into)
         {
-            if (string.IsNullOrEmpty(t)) return;
+            if (string.IsNullOrEmpty(t)) return null;
             t = Tag.Replace(MetaBlock.Replace(t, " "), " ").Trim();
-            if (t.Length < 2) return;
+            if (t.Length < 2) return null;
             if (t.Length > MaxMessage) t = t.Substring(0, MaxMessage);
             into.Append(t).Append("\n\n");
+            return t;
         }
 
         static int Count(string s, string q)
@@ -1211,12 +1233,27 @@ namespace Brinback
         {
             q = Regex.Replace((q ?? "").Trim().ToLowerInvariant(), @"\s+", " ");
             var res = new List<object>();
+            var open = OpenSessions(Desk.List(Desk.Monitors()));
+            // What each open session did last, so every result can say it - not only the topic matches.
+            var about = new Dictionary<string, object>();
+            foreach (var x in open)
+            {
+                if (x.Value == null) continue;
+                lock (gate)
+                {
+                    Doc d;
+                    if (!docs.TryGetValue(x.Value, out d) || (d.Status == null && d.Last == null)) continue;
+                    about[x.Key.Handle.ToString()] = new Dictionary<string, object> {
+                        { "status", d.Status }, { "needs", string.IsNullOrEmpty(d.Needs) ? null : d.Needs }, { "cat", d.Cat },
+                        { "last", d.Status == null ? d.Last : null } };
+                }
+            }
             if (q.Length >= 2)
             {
                 Poke();
                 var words = q.Split(' ').Distinct().ToList();
                 var hits = new List<KeyValuePair<double, Dictionary<string, object>>>();
-                foreach (var x in OpenSessions(Desk.List(Desk.Monitors())))
+                foreach (var x in open)
                 {
                     if (x.Value == null) continue;
                     lock (gate)
@@ -1240,7 +1277,7 @@ namespace Brinback
                 }
                 res = hits.OrderByDescending(h => h.Key).Select(h => (object)h.Value).ToList();
             }
-            return new Dictionary<string, object> { { "results", res }, { "reading", !firstPass }, { "read", Math.Max(0, total - pending) }, { "total", total } };
+            return new Dictionary<string, object> { { "results", res }, { "about", about }, { "reading", !firstPass }, { "read", Math.Max(0, total - pending) }, { "total", total } };
         }
 
         // ---------------------------------------------------------------- organize

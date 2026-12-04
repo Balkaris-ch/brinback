@@ -80,7 +80,9 @@ other app's windows too.
   whose name has it, then Claude sessions that talk about it - type a client or "pitch deck" and
   every session where that came up is listed, with the line where it was said last. Each result
   says which group it is in (or that it is in none) and when the session was last used - a week
-  untouched shows in amber, likely one to close. A click or Enter brings it to the front, and a green
+  untouched shows in amber, likely one to close. Every Claude result also says where that session
+  stands: the line the Claude app keeps on what its last turn did, and in amber what it is waiting
+  on you for (or, where the app kept no such line, the start of Claude's last answer). A click or Enter brings it to the front, and a green
   frame closes in on it on the screen it is on, so the eye finds it. Brinback reads what was typed and answered in each open session
   from the Claude app's own files on your computer, in the background, keeping it in memory only:
   no tool output, nothing written anywhere, nothing sent anywhere.
