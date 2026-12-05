@@ -122,9 +122,10 @@ other app's windows too.
   Code the box is not there and the areas still work by hand. Windows only for now.
 - **Move things on the map.** Drag a group's tab onto another screen and its windows go to the
   same places there, snapped as before; the group keeps them there. With a group open, drag its
-  windows. Pick windows, then drag one of them: several go to another screen the same way, a single
-  one lands exactly where you drop it. Pointing at a tab shows where that group puts its windows.
-  When a screen has more tabs than fit, the strip scrolls (mouse wheel).
+  windows. Drag any window to move it - it lands exactly where you drop it; drag one of several
+  picked windows and they all go to that screen. Pointing at a tab shows where that group puts its
+  windows. Click a screen's name to see it alone, with every group's tab and its whole name; Esc
+  goes back. Tabs keep a fixed order, and a full strip scrolls (mouse wheel).
 - **Undo, history and saved layouts.** Everything Brinback does to your windows or your groups
   is a step in *History*: Deploy, Organize, Side by side, Arrange, a deleted group, a snap layout
   the keeper saved on its own. *Put back* returns the windows that step moved and your groups as

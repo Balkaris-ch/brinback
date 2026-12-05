@@ -148,16 +148,25 @@
   .mh .chs::-webkit-scrollbar { height: 3px; }
   .mh .chs::-webkit-scrollbar-thumb { background: var(--line-3); border: 0; border-radius: 2px; }
   .chip { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 6px; border: 1px solid var(--line-3); background: var(--ink);
-          font: 500 9.5px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--paper); cursor: grab; flex: 0 0 auto; max-width: 170px; }
+          font: 500 9.5px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--paper); cursor: grab; flex: 0 0 auto; max-width: 140px; }
   /* moving on the map */
   .dghost { position: absolute; z-index: 40; pointer-events: none; border: 1px dashed var(--signal); background: rgba(37, 247, 22, .10); color: var(--signal);
             font: 500 10px/1.35 var(--mono); letter-spacing: .1em; text-transform: uppercase; padding: 8px 10px; overflow: hidden; }
   .dghost.nowhere { border-color: var(--mute-2); background: rgba(10,10,10,.85); color: var(--mute); }
   .mon.drop { border-color: var(--signal); box-shadow: 0 0 0 1px var(--signal); }
   .stage.dragging, .stage.dragging * { cursor: grabbing !important; user-select: none; }
-  .tile.pick.on, .tile.on[data-slot] { cursor: grab; }
+  .tile.pick, .tile[data-dpick], .tile.on[data-slot] { cursor: grab; }
   /* pointing at a saved group: where it puts its windows */
-  .pv { position: absolute; z-index: 8; pointer-events: none; border: 1px dashed var(--signal); background: rgba(10,10,10,.84);
+  .mon.pving .tile, .mon.pving svg.layers { opacity: .12; }
+  .mh .mn[data-zm] { cursor: zoom-in; }
+  .mh .mn[data-zm]:hover b { color: var(--signal); }
+  .mh.wrap .mn[data-zm] { cursor: zoom-out; }
+  /* a screen shown alone: every tab whole, on as many rows as it takes */
+  .mh.wrap { flex-wrap: wrap; align-items: center; align-content: flex-end; row-gap: 6px; overflow: visible; white-space: normal; padding-bottom: 4px; }
+  .mh.wrap .chs { display: contents; }
+  .mh.wrap .chip { max-width: none; }
+  .mh.wrap .mn { max-width: none; }
+  .pv { position: absolute; z-index: 8; pointer-events: none; border: 1px dashed var(--signal); background: var(--ink-3);
         padding: 6px 8px; display: flex; flex-direction: column; gap: 3px; overflow: hidden; }
   .pv .t { font-size: 11.5px; font-weight: 500; line-height: 1.25; color: var(--paper); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .pv .s { font: 500 8.5px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--signal); }
@@ -496,6 +505,7 @@ let drag = null;                    // a group or windows being moved on the map
 let hoverDet = null;                // a Windows snap group (chip) under the mouse
 let filter = localStorage.getItem("wg.filter") || "all";       // all | grouped | loose
 let zoomAll = localStorage.getItem("wg.zoomAll") === "1";        // selection: zoom to its screens, or show all
+let screenZoom = null;              // a screen shown alone and large (click its name); null: all of them
 let query = "";
 let shownUpdateError = null;
 
@@ -641,6 +651,7 @@ document.addEventListener("keydown", e => {
   if (pop) { closePop(); return; }
   if (document.querySelector(".veil") || /INPUT|SELECT|TEXTAREA/.test((document.activeElement || {}).tagName || "")) return;
   if (view.kind !== "live") backToAll();
+  else if (screenZoom != null) { screenZoom = null; render(); }
 });
 
 // ------------------------------------------------------------------ render
@@ -673,7 +684,8 @@ function render() {
   $("#zoom").style.display = view.kind === "live" ? "none" : "";
   const fm = focusMons();
   $("#zoom").querySelector('[data-z="all"]').textContent = "All screens" + (fm && !zoomAll && S.monitors.length > fm.size ? " (" + (S.monitors.length - fm.size) + " more)" : "");
-  $("#backAll").style.display = view.kind === "live" ? "none" : "";
+  if (screenZoom != null && !S.monitors.some(m => m.i === screenZoom)) screenZoom = null;
+  $("#backAll").style.display = view.kind === "live" && screenZoom == null ? "none" : "";
   if (view.kind === "detected" && !curDetected()) { view = { kind: "live" }; dpick = null; }
   renderGroups();
   renderDetected();
@@ -809,7 +821,8 @@ const HEAD = 30, GAP_X = 12, GAP_Y = 6;
 // each screen in the chain to its left that shares part of its height, and down by one header
 // for each one above it that shares part of its width. Before 1.7.5 every screen edge anywhere
 // added a gap, so Left, Main and Right drifted apart by the edges of the screens above them.
-function geometry(mons) {
+function geometry(mons, head) {
+  head = head || HEAD;
   const box = $("#stage").getBoundingClientRect();
   const near = 60;          // edges closer than this meet (screens are rarely aligned to the pixel)
   const minX = Math.min(...mons.map(m => m.x)), minY = Math.min(...mons.map(m => m.y));
@@ -820,19 +833,32 @@ function geometry(mons) {
     col.set(m.i, Math.max(0, ...mons.filter(o => o !== m && o.x < m.x && o.x + o.w <= m.x + near && ov(o.y, o.y + o.h, m.y, m.y + m.h)).map(o => (col.get(o.i) || 0) + 1)));
   for (const m of [...mons].sort((a, b) => a.y - b.y))
     row.set(m.i, Math.max(0, ...mons.filter(o => o !== m && o.y < m.y && o.y + o.h <= m.y + near && ov(o.x, o.x + o.w, m.x, m.x + m.w)).map(o => (row.get(o.i) || 0) + 1)));
-  const gapsW = Math.max(...col.values()) * GAP_X, gapsH = HEAD + Math.max(...row.values()) * (HEAD + GAP_Y);
-  const s = Math.max(0.01, Math.min((box.width - gapsW - 4) / (maxX - minX), (box.height - gapsH - 4) / (maxY - minY)));
-  const ox = Math.max(2, (box.width - (maxX - minX) * s - gapsW) / 2);
-  const oy = Math.max(1, (box.height - (maxY - minY) * s - gapsH) / 2);
+  const gapsW = Math.max(...col.values()) * GAP_X, gapsH = head + Math.max(...row.values()) * (head + GAP_Y);
+  // Room around the map, so the top row never touches the bar above it.
+  const s = Math.max(0.01, Math.min((box.width - gapsW - 16) / (maxX - minX), (box.height - gapsH - 28) / (maxY - minY)));
+  const ox = Math.max(8, (box.width - (maxX - minX) * s - gapsW) / 2);
+  const oy = Math.max(12, (box.height - (maxY - minY) * s - gapsH) / 2);
   const card = new Map();
   for (const m of mons) card.set(m.i, {
     m, left: ox + (m.x - minX) * s + col.get(m.i) * GAP_X,
-    top: oy + HEAD + (m.y - minY) * s + row.get(m.i) * (HEAD + GAP_Y),
+    top: oy + head + (m.y - minY) * s + row.get(m.i) * (head + GAP_Y),
     w: m.w * s, h: m.h * s
   });
-  return { s, card };
+  return { s, card, head };
 }
 let lastStage = null;       // the map as last drawn: where each screen's card is, and the scale
+
+// How many rows of tabs a screen shown alone needs, every name whole (Geist Mono 9.5px is about
+// 6.3px a letter; a tab adds its count, padding and the gap to the next one).
+function tabRows(layers, m, width) {
+  let rows = 1, x = m.name.length * 6.3 + 18;
+  for (const L of layers) {
+    const w = (L.name.length + String(L.n).length) * 6.3 + 34;
+    if (x + w > width && x > 0) { rows++; x = 0; }
+    x += w;
+  }
+  return rows;
+}
 
 // A rectangle in screen pixels -> inside its screen's card, clipped to the screen.
 function inCard(cd, s, x, y, w, h) {
@@ -899,6 +925,7 @@ const passes = (w, st) => (filter === "all" || (filter === "grouped") === (st.k 
 
 // The screens the current selection is on.
 function focusMons() {
+  if (view.kind === "live") return screenZoom != null ? new Set([screenZoom]) : null;
   if (view.kind === "detected") { const d = curDetected(); return d ? new Set([d.mon]) : null; }
   if (view.kind === "group") {
     const gr = S.groups.find(x => x.id === view.id);
@@ -933,7 +960,9 @@ function monLayers(m, wins, mem, hidden) {
     if (ws.length < 2) continue;
     out.push({ t: "d", key: d.key, name: "Snap group", n: ws.length, z: Math.min(...ws.map(w => w.z)), behind: !!d.hidden, unsaved: true });
   }
-  return out.sort((a, b) => a.z - b.z);
+  // In a fixed order - the order of your group list - so a tab never jumps when you click it or
+  // when windows change places. 1.7.5 put them front to back, and the clicked one first.
+  return out;
 }
 
 function renderLegend() {
@@ -946,13 +975,16 @@ function renderStage() {
   const c = $("#canvas");
   if (!S.monitors.length) { setHTML(c, ""); return; }
   const focus = focusMons();
-  const zoomed = !!focus && !zoomAll;
+  const alone = view.kind === "live" && screenZoom != null;       // one screen, clicked by its name
+  const zoomed = !!focus && (!zoomAll || alone);
   const mons = zoomed ? S.monitors.filter(m => focus.has(m.i)) : S.monitors;
-  const g = geometry(mons);
-  const s = g.s;
   const wins = winsInScope().filter(w => !w.min);
   const mem = membership(), snaps = snapGroups();
   const hidden = hiddenSet(wins);
+  // A screen shown alone has room for every tab with its whole name: they wrap onto more rows.
+  let g = geometry(mons);
+  if (alone) g = geometry(mons, tabRows(monLayers(mons[0], wins, mem, hidden), mons[0], g.card.get(mons[0].i).w) * 26 + 8);
+  const s = g.s;
   const names = h => esc((mem.get(h) || []).map(x => x.name).join(" / "));
 
   // What is lit: the selected group, the group a selected screen layout was saved as, whatever
@@ -976,17 +1008,18 @@ function renderStage() {
     const layers = monLayers(m, wins, mem, hidden);
 
     // ---- header: name, size, the groups on it front to back
-    const chips = layers.map((L, k) => {
+    const frontZ = Math.min(...layers.map(L => L.z));
+    const chips = layers.map(L => {
       const on = L.t === "g" ? active.has(L.id) : activeDet.has(L.key);
       const attr = L.t === "g" ? 'data-gsel="' + esc(L.id) + '" data-hg="' + esc(L.id) + '"' : 'data-dsel="' + esc(L.key) + '" data-hd="' + esc(L.key) + '"';
       const tip = L.name + " - " + plural(L.n, "window") + " here" + (L.away ? " (" + L.away + " not in place now)" : "") +
-        (L.behind && !L.away ? ", behind other windows" : k === 0 && layers.length > 1 ? ", in front" : "") + (L.unsaved ? " - made in Windows, not saved" : "") +
+        (L.behind && !L.away ? ", behind other windows" : L.z === frontZ && layers.length > 1 ? ", in front" : "") + (L.unsaved ? " - made in Windows, not saved" : "") +
         ". Drag it onto another screen to move it there.";
       return '<span class="chip' + (on ? " on" : "") + (L.unsaved ? " snap" : "") + (L.behind ? " back" : "") + '" ' + attr + ' title="' + esc(tip) + '">' +
         '<span class="cn">' + esc(L.name) + '</span><i>' + L.n + '</i></span>';
     }).join("");
-    html += '<div class="mh' + (dim ? " dim" : "") + '" data-mon="' + m.i + '" style="left:' + cd.left.toFixed(1) + 'px;top:' + (cd.top - HEAD).toFixed(1) + 'px;width:' + cd.w.toFixed(1) + 'px">' +
-      '<span class="mn" title="' + esc(m.name + " - " + m.w + " x " + m.h) + '"><b>' + esc(m.name) + '</b>' + (!layers.length && cd.w > 250 ? ' ' + m.w + '&times;' + m.h : '') + '</span>' +
+    html += '<div class="mh' + (dim ? " dim" : "") + (alone ? " wrap" : "") + '" data-mon="' + m.i + '" style="left:' + cd.left.toFixed(1) + 'px;top:' + (cd.top - g.head).toFixed(1) + 'px;width:' + cd.w.toFixed(1) + 'px;height:' + g.head + 'px">' +
+      '<span class="mn" data-zm="' + m.i + '" title="' + esc(m.name + " - " + m.w + " x " + m.h + (alone ? " - click to see every screen again" : " - click to see this screen alone, with every group's full name")) + '"><b>' + esc(m.name) + '</b>' + (!layers.length && cd.w > 250 ? ' ' + m.w + '&times;' + m.h : '') + '</span>' +
       (chips ? '<span class="chs" data-chs="' + m.i + '">' + chips + '</span>' : '') + '</div>';
 
     // ---- the group layers: one frame behind each group's windows on this screen
@@ -1074,17 +1107,11 @@ function renderStage() {
     html += '<div class="mon' + (dim ? " dim" : "") + '" data-mon="' + m.i + '" style="left:' + cd.left.toFixed(1) + 'px;top:' + cd.top.toFixed(1) + 'px;width:' + cd.w.toFixed(1) + 'px;height:' + cd.h.toFixed(1) + 'px">' +
       (paths ? '<svg class="layers">' + paths + '</svg>' : '') + tiles + '</div>';
   }
-  // The tab strips scroll sideways; a redraw keeps where each one was scrolled to, and brings
-  // the tab of a group just opened into view.
+  // The tab strips scroll sideways; a redraw keeps where each one was scrolled to - nothing
+  // scrolls by itself.
   const kept = new Map([...c.querySelectorAll(".chs")].map(x => [x.dataset.chs, x.scrollLeft]));
   setHTML(c, html);
-  const vk = view.kind + ":" + (view.id || view.key || "");
-  c.querySelectorAll(".chs").forEach(x => {
-    if (kept.has(x.dataset.chs)) x.scrollLeft = kept.get(x.dataset.chs);
-    const on = x.querySelector(".chip.on");
-    if (on && vk !== renderStage.vk && (on.offsetLeft < x.scrollLeft || on.offsetLeft + on.offsetWidth > x.scrollLeft + x.clientWidth)) x.scrollLeft = on.offsetLeft - 8;
-  });
-  renderStage.vk = vk;
+  c.querySelectorAll(".chs").forEach(x => { if (kept.has(x.dataset.chs)) x.scrollLeft = kept.get(x.dataset.chs); });
   lastStage = { g, mons };
   applyHover();
 }
@@ -1103,11 +1130,13 @@ function applyHover() {
   if (hoverGroup) q.push('[data-hg="' + CSS.escape(hoverGroup) + '"]');
   if (hoverDet) { const v = CSS.escape(hoverDet); q.push('[data-dm="' + v + '"]', '[data-ld="' + v + '"]', '[data-hd="' + v + '"]'); }
   if (q.length) c.querySelectorAll(q.join(",")).forEach(e => e.classList.add("hv"));
+  c.querySelectorAll(".mon.pving").forEach(e => e.classList.remove("pving"));
   const gr = hoverGroup && !(view.kind === "group" && view.id === hoverGroup) && !drag && S.groups.find(x => x.id === hoverGroup);
   if (!gr || !lastStage) return;
   for (const sl of gr.slots) {
     const cd = lastStage.g.card.get(sl.mon), host = c.querySelector('.mon[data-mon="' + sl.mon + '"]');
     if (!cd || !host) continue;
+    host.classList.add("pving");          // the other windows there fade, so only the group's places read
     const v = slotVis(sl), r = inCard(cd, lastStage.g.s, v.x, v.y, v.w, v.h);
     if (!r) continue;
     const w = sl.open ? winByH(sl.h) : null;
@@ -1180,7 +1209,7 @@ document.addEventListener("keydown", e => {
 function renderDetail() {
   const el = $("#detail");
   if (view.kind === "live") {
-    $("#viewLabel").textContent = "Everything on screen";
+    $("#viewLabel").textContent = screenZoom != null ? "Screen - " + monName(screenZoom) : "Everything on screen";
     const mem = membership(), snaps = snapGroups();
     const all = winsInScope();
     const st = new Map(all.map(w => [w.h, statusOf(w, mem, snaps)]));
@@ -1680,7 +1709,7 @@ $("#scope").addEventListener("click", e => {
   render();
 });
 
-$("#backAll").addEventListener("click", backToAll);
+$("#backAll").addEventListener("click", () => { screenZoom = null; backToAll(); });
 $("#swAuto").addEventListener("click", () => run("setting", { key: "autoRestore", value: !S.settings.autoRestore }));
 $("#swStart").addEventListener("click", () => run("setting", { key: "startWithWindows", value: !S.settings.startWithWindows }));
 $("#grantAccess").addEventListener("click", () => run("openAccessibility"));
@@ -1836,7 +1865,7 @@ function cardAt(x, y) {
   const cb = $("#canvas").getBoundingClientRect(), px = x - cb.left, py = y - cb.top;
   for (const m of lastStage.mons) {
     const cd = lastStage.g.card.get(m.i);
-    if (px >= cd.left - 6 && px <= cd.left + cd.w + 6 && py >= cd.top - HEAD && py <= cd.top + cd.h + 6) return { m, cd };
+    if (px >= cd.left - 6 && px <= cd.left + cd.w + 6 && py >= cd.top - lastStage.g.head && py <= cd.top + cd.h + 6) return { m, cd };
   }
   return null;
 }
@@ -1854,14 +1883,16 @@ $("#stage").addEventListener("mousedown", e => {
   } else if (view.kind === "group" && t.closest("[data-slot],[data-miss]")) {
     const gr = S.groups.find(x => x.id === view.id); if (gr) d = { kind: "group", id: gr.id, name: gr.name };
   } else {
-    const p = t.closest("[data-pick]"), dp = t.closest("[data-dpick]");
-    const set = p && picked.has(p.getAttribute("data-pick")) ? picked : dp && dpick && dpick.has(dp.getAttribute("data-dpick")) ? dpick : null;
-    if (set) {
-      const hs = [...set].filter(h => winByH(h));
-      if (hs.length === 1) {
-        const r = (p || dp).getBoundingClientRect();
-        d = { kind: "win", handle: hs[0], name: winByH(hs[0]).title, offX: e.clientX - r.left, offY: e.clientY - r.top, wpx: r.width, hpx: r.height };
-      } else if (hs.length) d = { kind: "wins", handles: hs, name: plural(hs.length, "window") };
+    // Any window can be dragged straight away - no need to pick it first. A window that is one of
+    // several picked takes the others along. (A box to pick windows starts off the windows.)
+    const p = t.closest("[data-pick]"), dp = t.closest("[data-dpick]"), el = p || dp;
+    if (el) {
+      const h = el.getAttribute(p ? "data-pick" : "data-dpick"), set = p ? picked : dpick;
+      const hs = set && set.has(h) && set.size > 1 ? [...set].filter(x => winByH(x)) : [h];
+      if (hs.length === 1 && winByH(h)) {
+        const r = el.getBoundingClientRect();
+        d = { kind: "win", handle: h, name: winByH(h).title, offX: e.clientX - r.left, offY: e.clientY - r.top, wpx: r.width, hpx: r.height };
+      } else if (hs.length > 1) d = { kind: "wins", handles: hs, name: plural(hs.length, "window") };
     }
   }
   if (!d) return;                                   // not something to move: a marquee, or a click
@@ -1932,6 +1963,16 @@ $("#canvas").addEventListener("wheel", e => {
 
 $("#canvas").addEventListener("click", e => {
   if (swallowClick) { swallowClick = false; return; }
+  // A screen's name: that screen alone and large, every tab with its whole name. Again (or Esc,
+  // or Everything) goes back to all screens.
+  const zm = e.target.closest("[data-zm]");
+  if (zm) {
+    const i = +zm.getAttribute("data-zm");
+    const back = view.kind === "live" && screenZoom === i;
+    screenZoom = back ? null : i;
+    if (view.kind !== "live") { view = { kind: "live" }; dpick = null; }
+    closePop(); render(); return;
+  }
   const gl = e.target.closest("[data-gsel]");
   if (gl) {
     const id = gl.getAttribute("data-gsel");
