@@ -128,7 +128,9 @@ other app's windows too.
   same places there, snapped as before; the group keeps them there. With a group open, drag its
   windows. Drag any window to move it - it lands exactly where you drop it; drag one of several
   picked windows and they all go to that screen. Pointing at a tab shows where that group puts its
-  windows. Click a screen's name to see it alone, with every group's tab and its whole name; Esc
+  windows. Click a screen's name to see it alone, with every group's tab and its whole name; the
+  screen buttons above the map (or the arrow keys) go straight to another screen, and a window or a
+  group dropped on one moves there. Esc
   goes back. Tabs keep a fixed order, and a full strip scrolls (mouse wheel).
 - **Undo, history and saved layouts.** Everything Brinback does to your windows or your groups
   is a step in *History*: Deploy, Organize, Side by side, Arrange, a deleted group, a snap layout

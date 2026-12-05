@@ -154,6 +154,7 @@
             font: 500 10px/1.35 var(--mono); letter-spacing: .1em; text-transform: uppercase; padding: 8px 10px; overflow: hidden; }
   .dghost.nowhere { border-color: var(--mute-2); background: rgba(10,10,10,.85); color: var(--mute); }
   .mon.drop { border-color: var(--signal); box-shadow: 0 0 0 1px var(--signal); }
+  .seg.scrs button.drop { background: var(--signal); color: var(--ink); }
   .stage.dragging, .stage.dragging * { cursor: grabbing !important; user-select: none; }
   .tile.pick, .tile[data-dpick], .tile.on[data-slot] { cursor: grab; }
   /* pointing at a saved group: where it puts its windows */
@@ -482,6 +483,7 @@
         <div class="swrap"><input class="search" id="search" placeholder="Search name or topic  ( / )" autocomplete="off" spellcheck="false"><div class="sres" id="sres"></div></div>
         <div class="seg" id="filter" title="Which windows to show"><button data-f="all">All</button><button data-f="grouped">Grouped</button><button data-f="loose">Not grouped</button><button data-f="working" title="Sessions Claude is working in right now, each with the rest of its group">Working</button></div>
         <div class="seg" id="scope"><button data-s="claude">Claude</button><button data-s="all">All apps</button></div>
+        <div class="seg scrs" id="scrs" style="display:none"></div>
         <div class="seg" id="zoom" title="With a group or layout selected: show only its screens, larger"><button data-z="fit">Zoom</button><button data-z="all">All screens</button></div>
       </div>
       <div class="stage" id="stage"><div class="canvas" id="canvas"></div></div>
@@ -520,6 +522,10 @@ try {
   const kept = JSON.parse(sessionStorage.getItem("wg.where") || "null");
   if (kept) { if (kept.view && /^(live|group|detected)$/.test(kept.view.kind)) view = kept.view; if (typeof kept.screen === "number") screenZoom = kept.screen; }
 } catch (e) { }
+// The screens left to right (by their middle), top before bottom where they line up.
+function screenOrder() {
+  return S.monitors.slice().sort((a, b) => (a.x + a.w / 2) - (b.x + b.w / 2) || a.y - b.y);
+}
 function keepWhere() { try { sessionStorage.setItem("wg.where", JSON.stringify({ view, screen: screenZoom })); } catch (e) { } }
 let query = "";
 let shownUpdateError = null;
@@ -701,6 +707,12 @@ function render() {
   $("#zoom").querySelector('[data-z="all"]').textContent = "All screens" + (fm && !zoomAll && S.monitors.length > fm.size ? " (" + (S.monitors.length - fm.size) + " more)" : "");
   if (screenZoom != null && !S.monitors.some(m => m.i === screenZoom)) screenZoom = null;
   $("#backAll").style.display = view.kind === "live" && screenZoom == null ? "none" : "";
+  // With a screen shown on its own: every screen as a button, to go straight to another one (or
+  // the arrow keys) - and to drop a window or a group on, to move it to that screen.
+  const sb = $("#scrs");
+  sb.style.display = screenZoom != null ? "" : "none";
+  if (screenZoom != null) setHTML(sb, screenOrder().map(m => '<button data-scr="' + m.i + '"' + (m.i === screenZoom ? ' class="on"' : '') +
+    ' title="Show ' + esc(m.name) + ' (arrow keys go left and right). Drop a window or a group here to move it there.">' + esc(m.name) + '</button>').join(""));
   if (view.kind === "detected" && !curDetected()) { view = { kind: "live" }; dpick = null; }
   if (view.kind === "detected" && !dpick) { const d = curDetected(); dpick = d ? new Set(d.handles) : null; }
   keepWhere();
@@ -1945,6 +1957,16 @@ document.addEventListener("mousemove", e => {
   e.preventDefault();
   const st = $("#stage").getBoundingClientRect(), hit = cardAt(e.clientX, e.clientY);
   $("#canvas").querySelectorAll(".mon.drop").forEach(x => x.classList.remove("drop"));
+  // Over a screen's button (a screen shown on its own): it goes to that screen.
+  document.querySelectorAll("#scrs .drop").forEach(x => x.classList.remove("drop"));
+  const sbtn = scrButtonAt(e.clientX, e.clientY);
+  if (sbtn && +sbtn.dataset.scr !== drag.from) {
+    sbtn.classList.add("drop");
+    Object.assign(drag.el.style, { left: (e.clientX - st.left + 12) + "px", top: (e.clientY - st.top + 14) + "px", width: "220px", height: "auto" });
+    drag.el.textContent = "Move " + drag.name + " to " + sbtn.textContent;
+    drag.el.classList.remove("nowhere");
+    return;
+  }
   const target = hit && hit.m.i !== drag.from ? hit : null;
   if (drag.kind === "win") {
     Object.assign(drag.el.style, { left: (e.clientX - st.left - drag.offX) + "px", top: (e.clientY - st.top - drag.offY) + "px", width: drag.wpx + "px", height: drag.hpx + "px" });
@@ -1971,6 +1993,17 @@ document.addEventListener("mouseup", e => {
   $("#canvas").querySelectorAll(".mon.drop").forEach(x => x.classList.remove("drop"));
   swallowClick = true; setTimeout(() => { swallowClick = false; }, 0);              // the click that ends a drag
   applyHover();
+  document.querySelectorAll("#scrs .drop").forEach(x => x.classList.remove("drop"));
+  // Dropped on a screen's button: the same places on that screen, and the view follows it there.
+  const sbtn = scrButtonAt(e.clientX, e.clientY);
+  if (sbtn) {
+    const to = +sbtn.dataset.scr;
+    if (to === d.from) return;
+    toast("Moving " + d.name + " to " + sbtn.textContent + " \u2026");
+    const go = d.kind === "group" ? run("moveGroup", { id: d.id, from: d.from, to }) : run("moveWindows", { handles: d.kind === "win" ? [d.handle] : d.handles, to });
+    go.then(() => { if (screenZoom != null) { screenZoom = to; render(); } }, () => {});
+    return;
+  }
   const hit = cardAt(e.clientX, e.clientY);
   if (!hit) return;
   if (d.kind === "win") {
@@ -1984,6 +2017,25 @@ document.addEventListener("mouseup", e => {
   toast("Moving " + d.name + " to " + hit.m.name + " \u2026");
   if (d.kind === "group") run("moveGroup", { id: d.id, from: d.from, to: hit.m.i }).catch(() => {});
   else run("moveWindows", { handles: d.handles, to: hit.m.i }).catch(() => {});
+});
+
+function scrButtonAt(x, y) {
+  if (screenZoom == null) return null;
+  const el = document.elementFromPoint(x, y);
+  return el && el.closest ? el.closest("#scrs [data-scr]") : null;
+}
+
+// A screen shown on its own: its button, or the arrow keys, go straight to another screen.
+$("#scrs").addEventListener("click", e => {
+  const b = e.target.closest("[data-scr]"); if (!b) return;
+  screenZoom = +b.dataset.scr; closePop(); render();
+});
+document.addEventListener("keydown", e => {
+  if (screenZoom == null || (e.key !== "ArrowLeft" && e.key !== "ArrowRight") || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (pop || document.querySelector(".veil") || /INPUT|SELECT|TEXTAREA/.test((document.activeElement || {}).tagName || "")) return;
+  const order = screenOrder(), k = order.findIndex(m => m.i === screenZoom);
+  const next = order[(k + (e.key === "ArrowRight" ? 1 : order.length - 1)) % order.length];
+  if (next) { e.preventDefault(); screenZoom = next.i; render(); }
 });
 
 // The tab strip above a screen: a mouse wheel scrolls it sideways.
