@@ -52,7 +52,7 @@ namespace Brinback
     // compares it with the tag of the latest release.
     static class AppInfo
     {
-        public const string Version = "1.7.4";
+        public const string Version = "1.7.5";
         public const string Repo = "Balkaris-ch/brinback";
     }
 
@@ -3061,6 +3061,19 @@ namespace Brinback
                        .FirstOrDefault();
         }
 
+        // A slot moved to another screen, in the same place relative to the screen's work area -
+        // a left half stays a left half. The visible frame is what is scaled; the invisible 7px
+        // resize border around it is added back as it is.
+        public static void MapTo(Slot s, Mon a, Mon b)
+        {
+            const int e = 7;
+            double fx = b.WW / (double)a.WW, fy = b.WH / (double)a.WH;
+            double vx = s.X + e, vy = s.Y, vw = Math.Max(1, s.W - 2 * e), vh = Math.Max(1, s.H - e);
+            int nx = b.WX + (int)Math.Round((vx - a.WX) * fx), ny = b.WY + (int)Math.Round((vy - a.WY) * fy);
+            int nw = (int)Math.Round(vw * fx), nh = (int)Math.Round(vh * fy);
+            s.X = nx - e; s.Y = ny; s.W = nw + 2 * e; s.H = nh + e;
+        }
+
         public static List<Slot> Snapshot(IEnumerable<Win> wins)
         {
             var titles = Claude.Titles();
@@ -4252,7 +4265,8 @@ namespace Brinback
             { "frontClaude", "All Claude to front" }, { "minimizeClaude", "Minimize all Claude" }, { "setRules", "Organize: areas changed" },
             { "organizeAsk", "Organize: told in words" }, { "organize", "Organize sessions" }, { "gather", "Stack all on main" },
             { "frontHandles", "Bring to front" }, { "frontSubject", "Bring a subject to front" }, { "sideBySide", "Side by side" },
-            { "addToGroup", "Add to group" }, { "overlay", "Show on screen" }, { "overlayHandles", "Show on screen" } };
+            { "addToGroup", "Add to group" }, { "overlay", "Show on screen" }, { "overlayHandles", "Show on screen" },
+            { "moveGroup", "Move" }, { "moveWindows", "Move windows" }, { "moveWindow", "Move a window" } };
 
         static string Label(string op, Dictionary<string, object> b)
         {
@@ -4599,6 +4613,82 @@ namespace Brinback
                 }
                 case "findAsk":
                     return Resp.Json(200, Topics.FindAsk(S(b, "q"), Desk.Monitors()));
+                case "moveGroup":
+                {
+                    // A group dragged onto another screen on the map: its windows on the screen it
+                    // was dragged from go to the same places on that screen, and the group keeps them there.
+                    var mons = Desk.Monitors();
+                    var to = mons.FirstOrDefault(m => m.Index == I(b, "to"));
+                    if (to == null) return Fail(404, "That screen is not there any more.");
+                    int fi = b.ContainsKey("from") ? I(b, "from") : -1;
+                    Group g; int moved = 0; string fromName = null;
+                    lock (Store.Gate)
+                    {
+                        g = Store.Find(S(b, "id"));
+                        if (g == null) return Fail(404, "No such group.");
+                        foreach (var s in g.Slots)
+                        {
+                            var m = Snapper.MonOf(s, mons);
+                            if (m == null || m.Index == to.Index || (fi >= 0 && m.Index != fi)) continue;
+                            Layouts.MapTo(s, m, to); moved++; fromName = m.Name;
+                        }
+                        if (moved == 0) return Ok(UiFont.Plain(g.Name) + " is on " + to.Name + " already.");
+                        // Moved by hand: yours now, so the snap keeper no longer rewrites it.
+                        g.Saved = DateTime.Now.ToString("dd MMM HH:mm"); g.Snap = false; g.SnapScreen = null;
+                        Store.Save();
+                    }
+                    var r = Layouts.Deploy(g);
+                    Log.Write("move: '" + g.Name + "' from " + fromName + " to " + to.Name + " (" + moved + " window(s))");
+                    return Ok("Moved " + UiFont.Plain(g.Name) + " from " + fromName + " to " + to.Name + ": " + r.Summary() + ". Undo puts it back.");
+                }
+                case "moveWindows":
+                {
+                    // Picked windows dragged onto another screen: same places, that screen.
+                    var mons = Desk.Monitors();
+                    var to = mons.FirstOrDefault(m => m.Index == I(b, "to"));
+                    if (to == null) return Fail(404, "That screen is not there any more.");
+                    var hs = new HashSet<string>(L(b, "handles"));
+                    var wins = Desk.List(mons).Where(w => hs.Contains(w.Handle.ToString()) && !w.Min).ToList();
+                    if (wins.Count == 0) return Fail(404, "Those windows are not open any more.");
+                    var slots = Layouts.Snapshot(wins);
+                    int n = 0;
+                    foreach (var s in slots)
+                    {
+                        var m = Snapper.MonOf(s, mons);
+                        if (m == null || m.Index == to.Index) continue;
+                        Layouts.MapTo(s, m, to); n++;
+                    }
+                    if (n == 0) return Ok("They are on " + to.Name + " already.");
+                    var r = Layouts.Deploy(new Group { Id = "move", Name = "Moved windows", Slots = slots });
+                    Log.Write("move: " + n + " window(s) to " + to.Name);
+                    return Ok((n == 1 ? "1 window" : n + " windows") + " moved to " + to.Name + ": " + r.Summary() + ". Undo puts them back.");
+                }
+                case "moveWindow":
+                {
+                    // One window dropped at a spot on the map: its visible top-left corner goes there,
+                    // its size stays (shrunk only to fit the screen).
+                    var mons = Desk.Monitors();
+                    var w = Desk.List(mons).FirstOrDefault(o => o.Handle.ToString() == S(b, "handle"));
+                    if (w == null) return Fail(404, "That window is not open any more.");
+                    if (!b.ContainsKey("x") || !b.ContainsKey("y")) return Fail(400, "Where to?");
+                    int x = I(b, "x"), y = I(b, "y");
+                    var to = (b.ContainsKey("to") ? mons.FirstOrDefault(m => m.Index == I(b, "to")) : null) ?? mons.FirstOrDefault(m => x >= m.X && x < m.X + m.W && y >= m.Y && y < m.Y + m.H);
+                    if (to == null) return Fail(404, "That screen is not there any more.");
+                    var hw = new IntPtr(w.Handle);
+                    if (w.Max)
+                    {
+                        Desk.Place(w.Handle, to.WX + to.WW / 8, to.WY + to.WH / 8, to.WW * 3 / 4, to.WH * 3 / 4, true);
+                        return Ok(UiFont.Plain(w.Title) + " is maximized on " + to.Name + " now.");
+                    }
+                    int bx = w.VX - w.X, by = w.VY - w.Y, bw = w.W - w.VW, bh = w.H - w.VH;
+                    int vw = Math.Min(w.VW, to.WW), vh = Math.Min(w.VH, to.WH);
+                    int vx = Math.Max(to.WX, Math.Min(x, to.WX + to.WW - vw)), vy = Math.Max(to.WY, Math.Min(y, to.WY + to.WH - vh));
+                    if (N.IsArranged(hw)) { N.ShowWindow(hw, N.SW_RESTORE); Thread.Sleep(200); }
+                    Desk.Place(w.Handle, vx - bx, vy - by, vw + bw, vh + bh, false);
+                    Desk.Raise(w.Handle);
+                    Log.Write("move: a window to " + to.Name);
+                    return Ok(UiFont.Plain(w.Title) + " moved" + (w.Mon != to.Index ? " to " + to.Name : "") + ".");
+                }
                 case "addToGroup":
                 {
                     // Windows join a group at the place and size they have right now.

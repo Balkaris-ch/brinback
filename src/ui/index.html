@@ -129,7 +129,7 @@
   .seg button { background: none; border: 0; padding: 7px 12px; cursor: pointer; font: 500 10.5px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--mute-2); }
   .seg button.on { color: var(--ink); background: var(--paper); }
 
-  .stage { position: relative; margin: 10px 26px 0; min-height: 0; }
+  .stage { position: relative; margin: 6px 16px 0; min-height: 0; }
   .canvas { position: absolute; inset: 0; }
   /* drag a box on the map to pick windows */
   .marq { position: absolute; border: 1px solid var(--signal); background: rgba(37, 247, 22, .08); pointer-events: none; z-index: 30; }
@@ -143,8 +143,26 @@
   .mh .mn { font: 500 9.5px/1 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute-2); flex: 0 0 auto; max-width: 60%; overflow: hidden; text-overflow: ellipsis; margin-right: 4px; }
   .mh .mn b { color: var(--paper); font-weight: 500; }
   .mh .mn:only-child { max-width: 100%; }
+  /* the tabs scroll sideways (mouse wheel or drag the thin bar) when a screen has more than fit */
+  .mh .chs { display: flex; align-items: center; gap: 6px; flex: 1 1 auto; min-width: 0; height: 30px; overflow-x: auto; overflow-y: hidden; scrollbar-width: thin; scrollbar-color: var(--line-3) transparent; }
+  .mh .chs::-webkit-scrollbar { height: 3px; }
+  .mh .chs::-webkit-scrollbar-thumb { background: var(--line-3); border: 0; border-radius: 2px; }
   .chip { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 6px; border: 1px solid var(--line-3); background: var(--ink);
-          font: 500 9.5px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--paper); cursor: pointer; flex: 0 1 auto; min-width: 30px; max-width: 170px; }
+          font: 500 9.5px/1 var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--paper); cursor: grab; flex: 0 0 auto; max-width: 170px; }
+  /* moving on the map */
+  .dghost { position: absolute; z-index: 40; pointer-events: none; border: 1px dashed var(--signal); background: rgba(37, 247, 22, .10); color: var(--signal);
+            font: 500 10px/1.35 var(--mono); letter-spacing: .1em; text-transform: uppercase; padding: 8px 10px; overflow: hidden; }
+  .dghost.nowhere { border-color: var(--mute-2); background: rgba(10,10,10,.85); color: var(--mute); }
+  .mon.drop { border-color: var(--signal); box-shadow: 0 0 0 1px var(--signal); }
+  .stage.dragging, .stage.dragging * { cursor: grabbing !important; user-select: none; }
+  .tile.pick.on, .tile.on[data-slot] { cursor: grab; }
+  /* pointing at a saved group: where it puts its windows */
+  .pv { position: absolute; z-index: 8; pointer-events: none; border: 1px dashed var(--signal); background: rgba(10,10,10,.84);
+        padding: 6px 8px; display: flex; flex-direction: column; gap: 3px; overflow: hidden; }
+  .pv .t { font-size: 11.5px; font-weight: 500; line-height: 1.25; color: var(--paper); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .pv .s { font: 500 8.5px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--signal); }
+  .pv.away .s { color: var(--paper); }
+  .pv.miss { border-color: var(--amber); } .pv.miss .s { color: var(--amber); }
   .chip .cn { overflow: hidden; text-overflow: ellipsis; }
   .chip i { font-style: normal; color: var(--mute-2); letter-spacing: .06em; }
   .chip:hover { border-color: var(--mute); }
@@ -278,7 +296,7 @@
 
   /* ---------- detail */
   /* fixed height: if it followed its content, the map above would resize and jump under the cursor */
-  .detail { border-top: 1px solid var(--line); margin-top: 12px; padding: 18px 26px 22px; height: 34vh; overflow: auto; }
+  .detail { border-top: 1px solid var(--line); margin-top: 12px; padding: 18px 26px 22px; height: 30vh; overflow: auto; }
   .dhead { display: flex; align-items: flex-end; gap: 24px; flex-wrap: wrap; }
   .dtitle { font-weight: 300; font-size: 30px; letter-spacing: -.01em; line-height: 1.05; }
   .dtitle input { background: transparent; border: 0; border-bottom: 1px solid var(--line-3); outline: none; font-weight: 300; font-size: 30px; width: min(520px, 100%); padding: 0 0 4px; }
@@ -474,6 +492,7 @@ const ticked = new Set(JSON.parse(localStorage.getItem("wg.ticked") || "[]"));
 let pop = null;
 let hoverGroup = null;
 let dpick = null;                   // windows ticked in the found layout being looked at
+let drag = null;                    // a group or windows being moved on the map
 let hoverDet = null;                // a Windows snap group (chip) under the mouse
 let filter = localStorage.getItem("wg.filter") || "all";       // all | grouped | loose
 let zoomAll = localStorage.getItem("wg.zoomAll") === "1";        // selection: zoom to its screens, or show all
@@ -563,7 +582,7 @@ async function load() {
     $("#offline").classList.add("show");
   } finally { busy = false; }
 }
-setInterval(() => { if (!document.hidden && !pop && !marq && !document.querySelector(".veil")) load(); }, 2000);
+setInterval(() => { if (!document.hidden && !pop && !marq && !drag && !document.querySelector(".veil")) load(); }, 2000);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
 
 // ------------------------------------------------------------------ helpers
@@ -784,30 +803,36 @@ function unionOutline(rects) {
 // screen's name, and one chip per group on it, front to back. The first map drew all screens
 // edge to edge with names inside them - two groups on one screen put their labels on top of each
 // other, and a screen's name sat on the screen below it. Headers live in the gaps instead.
-const HEAD = 30, GAP_X = 18, GAP_Y = 10;
+const HEAD = 30, GAP_X = 12, GAP_Y = 6;
 
+// Gaps only between screens that sit next to each other: a screen moves right by one gap for
+// each screen in the chain to its left that shares part of its height, and down by one header
+// for each one above it that shares part of its width. Before 1.7.5 every screen edge anywhere
+// added a gap, so Left, Main and Right drifted apart by the edges of the screens above them.
 function geometry(mons) {
   const box = $("#stage").getBoundingClientRect();
-  // Edges closer than this are the same row or column (screens are rarely aligned to the pixel).
-  const near = 60;
-  const cluster = vals => { const out = []; for (const v of [...vals].sort((a, b) => a - b)) if (!out.length || v - out[out.length - 1] > near) out.push(v); return out; };
+  const near = 60;          // edges closer than this meet (screens are rarely aligned to the pixel)
   const minX = Math.min(...mons.map(m => m.x)), minY = Math.min(...mons.map(m => m.y));
   const maxX = Math.max(...mons.map(m => m.x + m.w)), maxY = Math.max(...mons.map(m => m.y + m.h));
-  const xe = cluster(mons.map(m => m.x).filter(x => x > minX + near));
-  const ye = cluster(mons.map(m => m.y).filter(y => y > minY + near));
-  const gapsW = xe.length * GAP_X, gapsH = HEAD + ye.length * (HEAD + GAP_Y);
-  const s = Math.max(0.01, Math.min((box.width - gapsW - 8) / (maxX - minX), (box.height - gapsH - 6) / (maxY - minY)));
-  const ox = Math.max(4, (box.width - (maxX - minX) * s - gapsW) / 2);
-  const oy = Math.max(2, (box.height - (maxY - minY) * s - gapsH) / 2);
-  const before = (edges, v) => edges.filter(e => e <= v + near).length;
+  const ov = (a1, a2, b1, b2) => Math.min(a2, b2) - Math.max(a1, b1) > near;
+  const col = new Map(), row = new Map();
+  for (const m of [...mons].sort((a, b) => a.x - b.x))
+    col.set(m.i, Math.max(0, ...mons.filter(o => o !== m && o.x < m.x && o.x + o.w <= m.x + near && ov(o.y, o.y + o.h, m.y, m.y + m.h)).map(o => (col.get(o.i) || 0) + 1)));
+  for (const m of [...mons].sort((a, b) => a.y - b.y))
+    row.set(m.i, Math.max(0, ...mons.filter(o => o !== m && o.y < m.y && o.y + o.h <= m.y + near && ov(o.x, o.x + o.w, m.x, m.x + m.w)).map(o => (row.get(o.i) || 0) + 1)));
+  const gapsW = Math.max(...col.values()) * GAP_X, gapsH = HEAD + Math.max(...row.values()) * (HEAD + GAP_Y);
+  const s = Math.max(0.01, Math.min((box.width - gapsW - 4) / (maxX - minX), (box.height - gapsH - 4) / (maxY - minY)));
+  const ox = Math.max(2, (box.width - (maxX - minX) * s - gapsW) / 2);
+  const oy = Math.max(1, (box.height - (maxY - minY) * s - gapsH) / 2);
   const card = new Map();
   for (const m of mons) card.set(m.i, {
-    m, left: ox + (m.x - minX) * s + before(xe, m.x) * GAP_X,
-    top: oy + HEAD + (m.y - minY) * s + before(ye, m.y) * (HEAD + GAP_Y),
+    m, left: ox + (m.x - minX) * s + col.get(m.i) * GAP_X,
+    top: oy + HEAD + (m.y - minY) * s + row.get(m.i) * (HEAD + GAP_Y),
     w: m.w * s, h: m.h * s
   });
   return { s, card };
 }
+let lastStage = null;       // the map as last drawn: where each screen's card is, and the scale
 
 // A rectangle in screen pixels -> inside its screen's card, clipped to the screen.
 function inCard(cd, s, x, y, w, h) {
@@ -888,16 +913,18 @@ function focusMons() {
 // Every group on one screen, front to back: saved groups and the snap groups Windows made.
 function monLayers(m, wins, mem, hidden) {
   const out = [];
+  // A group's tab sits on the screen it belongs to - where its saved places are - and counts
+  // those places, the same as opening it shows. Before 1.7.5 it went by where its windows
+  // happened to be, so a tab could say 2 and the open group 3.
+  const claudeSlot = sl => sl.open ? !!(winByH(sl.h) || {}).claude : /claude/i.test(sl.process || "");
   for (const gr of S.groups) {
-    let n, z, behind;
-    if (view.kind === "group" && view.id === gr.id) {
-      n = gr.slots.filter(s => s.mon === m.i).length; z = -1; behind = false;
-    } else {
-      const ws = gr.slots.filter(s => s.open).map(s => winByH(s.h)).filter(w => w && !w.min && w.mon === m.i && (scope === "all" || w.claude));
-      n = ws.length;
-      if (n) { z = Math.min(...ws.map(w => w.z)); behind = ws.every(w => hidden.has(w.h)); }
-    }
-    if (n) out.push({ t: "g", id: gr.id, name: gr.name, n, z, behind, snap: gr.snap, total: gr.slots.length });
+    const mine = gr.slots.filter(sl => sl.mon === m.i && (scope === "all" || claudeSlot(sl)));
+    if (!mine.length) continue;
+    const ws = mine.filter(sl => sl.open).map(sl => winByH(sl.h)).filter(w => w && !w.min && w.mon === m.i);
+    const sel = view.kind === "group" && view.id === gr.id;
+    const z = sel ? -1 : ws.length ? Math.min(...ws.map(w => w.z)) : 1e9;
+    const behind = !sel && (!ws.length || ws.every(w => hidden.has(w.h)));
+    out.push({ t: "g", id: gr.id, name: gr.name, n: mine.length, z, behind, snap: gr.snap, total: gr.slots.length, away: mine.length - ws.length });
   }
   for (const d of (S.detectedAll || [])) {
     const hs = d.snap || [];
@@ -952,12 +979,15 @@ function renderStage() {
     const chips = layers.map((L, k) => {
       const on = L.t === "g" ? active.has(L.id) : activeDet.has(L.key);
       const attr = L.t === "g" ? 'data-gsel="' + esc(L.id) + '" data-hg="' + esc(L.id) + '"' : 'data-dsel="' + esc(L.key) + '" data-hd="' + esc(L.key) + '"';
-      const tip = L.name + " - " + plural(L.n, "window") + " here" + (L.behind ? ", behind other windows" : k === 0 && layers.length > 1 ? ", in front" : "") + (L.unsaved ? " - made in Windows, not saved" : "");
+      const tip = L.name + " - " + plural(L.n, "window") + " here" + (L.away ? " (" + L.away + " not in place now)" : "") +
+        (L.behind && !L.away ? ", behind other windows" : k === 0 && layers.length > 1 ? ", in front" : "") + (L.unsaved ? " - made in Windows, not saved" : "") +
+        ". Drag it onto another screen to move it there.";
       return '<span class="chip' + (on ? " on" : "") + (L.unsaved ? " snap" : "") + (L.behind ? " back" : "") + '" ' + attr + ' title="' + esc(tip) + '">' +
         '<span class="cn">' + esc(L.name) + '</span><i>' + L.n + '</i></span>';
     }).join("");
-    html += '<div class="mh' + (dim ? " dim" : "") + '" style="left:' + cd.left.toFixed(1) + 'px;top:' + (cd.top - HEAD).toFixed(1) + 'px;width:' + cd.w.toFixed(1) + 'px">' +
-      '<span class="mn" title="' + esc(m.name + " - " + m.w + " x " + m.h) + '"><b>' + esc(m.name) + '</b>' + (!layers.length && cd.w > 250 ? ' ' + m.w + '&times;' + m.h : '') + '</span>' + chips + '</div>';
+    html += '<div class="mh' + (dim ? " dim" : "") + '" data-mon="' + m.i + '" style="left:' + cd.left.toFixed(1) + 'px;top:' + (cd.top - HEAD).toFixed(1) + 'px;width:' + cd.w.toFixed(1) + 'px">' +
+      '<span class="mn" title="' + esc(m.name + " - " + m.w + " x " + m.h) + '"><b>' + esc(m.name) + '</b>' + (!layers.length && cd.w > 250 ? ' ' + m.w + '&times;' + m.h : '') + '</span>' +
+      (chips ? '<span class="chs" data-chs="' + m.i + '">' + chips + '</span>' : '') + '</div>';
 
     // ---- the group layers: one frame behind each group's windows on this screen
     let paths = "";
@@ -1041,23 +1071,54 @@ function renderStage() {
         else tiles += tileHtml("missing", r, sl.title, "not open &middot; replace", 'data-miss="' + sl.i + '" data-gm="' + esc(gr.id) + '"', n);
       }
     }
-    html += '<div class="mon' + (dim ? " dim" : "") + '" style="left:' + cd.left.toFixed(1) + 'px;top:' + cd.top.toFixed(1) + 'px;width:' + cd.w.toFixed(1) + 'px;height:' + cd.h.toFixed(1) + 'px">' +
+    html += '<div class="mon' + (dim ? " dim" : "") + '" data-mon="' + m.i + '" style="left:' + cd.left.toFixed(1) + 'px;top:' + cd.top.toFixed(1) + 'px;width:' + cd.w.toFixed(1) + 'px;height:' + cd.h.toFixed(1) + 'px">' +
       (paths ? '<svg class="layers">' + paths + '</svg>' : '') + tiles + '</div>';
   }
+  // The tab strips scroll sideways; a redraw keeps where each one was scrolled to, and brings
+  // the tab of a group just opened into view.
+  const kept = new Map([...c.querySelectorAll(".chs")].map(x => [x.dataset.chs, x.scrollLeft]));
   setHTML(c, html);
+  const vk = view.kind + ":" + (view.id || view.key || "");
+  c.querySelectorAll(".chs").forEach(x => {
+    if (kept.has(x.dataset.chs)) x.scrollLeft = kept.get(x.dataset.chs);
+    const on = x.querySelector(".chip.on");
+    if (on && vk !== renderStage.vk && (on.offsetLeft < x.scrollLeft || on.offsetLeft + on.offsetWidth > x.scrollLeft + x.clientWidth)) x.scrollLeft = on.offsetLeft - 8;
+  });
+  renderStage.vk = vk;
+  lastStage = { g, mons };
   applyHover();
 }
 
 // Pointing at a group (its chip, or its row on the left) lifts its windows above the others and
 // lights its frame - by toggling classes. Re-drawing the map on hover replaced the chip under the
 // mouse between press and release, and the click never arrived.
+// A saved group shows where it puts its windows - its saved places, as opening it does - drawn
+// over the map. Before 1.7.5 pointing at it lit wherever its windows happened to be, which for
+// a group whose windows had moved was a layout it never had.
 function applyHover() {
   const c = $("#canvas");
   c.querySelectorAll(".hv").forEach(e => e.classList.remove("hv"));
+  c.querySelectorAll(".pv").forEach(e => e.remove());
   const q = [];
-  if (hoverGroup) { const v = CSS.escape(hoverGroup); q.push('[data-gm~="' + v + '"]', '[data-lg="' + v + '"]', '[data-hg="' + v + '"]'); }
+  if (hoverGroup) q.push('[data-hg="' + CSS.escape(hoverGroup) + '"]');
   if (hoverDet) { const v = CSS.escape(hoverDet); q.push('[data-dm="' + v + '"]', '[data-ld="' + v + '"]', '[data-hd="' + v + '"]'); }
   if (q.length) c.querySelectorAll(q.join(",")).forEach(e => e.classList.add("hv"));
+  const gr = hoverGroup && !(view.kind === "group" && view.id === hoverGroup) && !drag && S.groups.find(x => x.id === hoverGroup);
+  if (!gr || !lastStage) return;
+  for (const sl of gr.slots) {
+    const cd = lastStage.g.card.get(sl.mon), host = c.querySelector('.mon[data-mon="' + sl.mon + '"]');
+    if (!cd || !host) continue;
+    const v = slotVis(sl), r = inCard(cd, lastStage.g.s, v.x, v.y, v.w, v.h);
+    if (!r) continue;
+    const w = sl.open ? winByH(sl.h) : null;
+    const there = w && !w.min && Math.abs(w.x - sl.x) < 24 && Math.abs(w.y - sl.y) < 24 && Math.abs(w.w - sl.w) < 24 && Math.abs(w.h2 - sl.h2) < 24;
+    const el = document.createElement("div");
+    el.className = "pv" + (!sl.open ? " miss" : there ? "" : " away");
+    Object.assign(el.style, { left: r.l + "px", top: r.t + "px", width: (r.r - r.l) + "px", height: (r.b - r.t) + "px" });
+    if (r.r - r.l > 40 && r.b - r.t > 26)
+      el.innerHTML = '<div class="t">' + esc(sl.title) + '</div><div class="s">' + (!sl.open ? "not open" : there ? "in place" : "goes here") + '</div>';
+    host.appendChild(el);
+  }
 }
 
 // Ready-made layouts for the picked windows, on a screen of your choice. The first window picked
@@ -1764,6 +1825,110 @@ document.addEventListener("mouseup", e => {
   for (const h of hs) t.set.add(h);
   render();
 });
+
+// ------------------------------------------------------------------ moving on the map
+// Drag a group's tab onto another screen: its windows go to the same places there, snapped as
+// before, and the group keeps them there. With a group open, its windows can be dragged too.
+// Picked windows (pick first, then drag one of them) go to another screen the same way; a single
+// picked window goes exactly where it is dropped, on any screen. Everything is a step in History.
+function cardAt(x, y) {
+  if (!lastStage) return null;
+  const cb = $("#canvas").getBoundingClientRect(), px = x - cb.left, py = y - cb.top;
+  for (const m of lastStage.mons) {
+    const cd = lastStage.g.card.get(m.i);
+    if (px >= cd.left - 6 && px <= cd.left + cd.w + 6 && py >= cd.top - HEAD && py <= cd.top + cd.h + 6) return { m, cd };
+  }
+  return null;
+}
+const monOfEl = el => { const c = el.closest("[data-mon]"); return c ? +c.getAttribute("data-mon") : null; };
+
+$("#stage").addEventListener("mousedown", e => {
+  if (e.button !== 0) return;
+  const t = e.target, from = monOfEl(t);
+  if (from == null) return;
+  let d = null;
+  const chip = t.closest("[data-gsel],[data-dsel]");
+  if (chip) {
+    if (chip.hasAttribute("data-gsel")) { const gr = S.groups.find(x => x.id === chip.getAttribute("data-gsel")); if (gr) d = { kind: "group", id: gr.id, name: gr.name }; }
+    else { const dd = (S.detectedAll || []).find(x => x.key === chip.getAttribute("data-dsel")); if (dd) d = { kind: "wins", handles: dd.snap && dd.snap.length ? dd.snap : dd.handles, name: "this snap group" }; }
+  } else if (view.kind === "group" && t.closest("[data-slot],[data-miss]")) {
+    const gr = S.groups.find(x => x.id === view.id); if (gr) d = { kind: "group", id: gr.id, name: gr.name };
+  } else {
+    const p = t.closest("[data-pick]"), dp = t.closest("[data-dpick]");
+    const set = p && picked.has(p.getAttribute("data-pick")) ? picked : dp && dpick && dpick.has(dp.getAttribute("data-dpick")) ? dpick : null;
+    if (set) {
+      const hs = [...set].filter(h => winByH(h));
+      if (hs.length === 1) {
+        const r = (p || dp).getBoundingClientRect();
+        d = { kind: "win", handle: hs[0], name: winByH(hs[0]).title, offX: e.clientX - r.left, offY: e.clientY - r.top, wpx: r.width, hpx: r.height };
+      } else if (hs.length) d = { kind: "wins", handles: hs, name: plural(hs.length, "window") };
+    }
+  }
+  if (!d) return;                                   // not something to move: a marquee, or a click
+  e.stopPropagation(); e.preventDefault();
+  drag = Object.assign(d, { from, x: e.clientX, y: e.clientY, on: false });
+}, true);
+
+document.addEventListener("mousemove", e => {
+  if (!drag) return;
+  if (!drag.on) {
+    if (Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y) < 6) return;      // a click, not a drag
+    drag.on = true;
+    drag.el = document.createElement("div"); drag.el.className = "dghost";
+    $("#stage").appendChild(drag.el); $("#stage").classList.add("dragging");
+    applyHover();
+  }
+  e.preventDefault();
+  const st = $("#stage").getBoundingClientRect(), hit = cardAt(e.clientX, e.clientY);
+  $("#canvas").querySelectorAll(".mon.drop").forEach(x => x.classList.remove("drop"));
+  const target = hit && hit.m.i !== drag.from ? hit : null;
+  if (drag.kind === "win") {
+    Object.assign(drag.el.style, { left: (e.clientX - st.left - drag.offX) + "px", top: (e.clientY - st.top - drag.offY) + "px", width: drag.wpx + "px", height: drag.hpx + "px" });
+    drag.el.textContent = drag.name;
+    drag.el.classList.toggle("nowhere", !hit);
+    if (hit) { const mel = $("#canvas").querySelector('.mon[data-mon="' + hit.m.i + '"]'); if (mel) mel.classList.add("drop"); }
+  } else if (target) {
+    const mel = $("#canvas").querySelector('.mon[data-mon="' + target.m.i + '"]'); if (mel) mel.classList.add("drop");
+    Object.assign(drag.el.style, { left: target.cd.left + "px", top: target.cd.top + "px", width: target.cd.w + "px", height: target.cd.h + "px" });
+    drag.el.textContent = "Move " + drag.name + " to " + target.m.name;
+    drag.el.classList.remove("nowhere");
+  } else {
+    Object.assign(drag.el.style, { left: (e.clientX - st.left + 12) + "px", top: (e.clientY - st.top + 12) + "px", width: "190px", height: "auto" });
+    drag.el.textContent = "Drop " + drag.name + " on another screen";
+    drag.el.classList.add("nowhere");
+  }
+});
+
+document.addEventListener("mouseup", e => {
+  if (!drag) return;
+  const d = drag; drag = null;
+  if (!d.on) return;
+  d.el.remove(); $("#stage").classList.remove("dragging");
+  $("#canvas").querySelectorAll(".mon.drop").forEach(x => x.classList.remove("drop"));
+  swallowClick = true; setTimeout(() => { swallowClick = false; }, 0);              // the click that ends a drag
+  applyHover();
+  const hit = cardAt(e.clientX, e.clientY);
+  if (!hit) return;
+  if (d.kind === "win") {
+    const cb = $("#canvas").getBoundingClientRect(), s = lastStage.g.s;
+    const lx = e.clientX - d.offX - cb.left - hit.cd.left, ly = e.clientY - d.offY - cb.top - hit.cd.top;
+    toast("Moving " + d.name + " \u2026");
+    run("moveWindow", { handle: d.handle, x: Math.round(hit.m.x + lx / s), y: Math.round(hit.m.y + ly / s), to: hit.m.i }).catch(() => {});
+    return;
+  }
+  if (hit.m.i === d.from) return;
+  toast("Moving " + d.name + " to " + hit.m.name + " \u2026");
+  if (d.kind === "group") run("moveGroup", { id: d.id, from: d.from, to: hit.m.i }).catch(() => {});
+  else run("moveWindows", { handles: d.handles, to: hit.m.i }).catch(() => {});
+});
+
+// The tab strip above a screen: a mouse wheel scrolls it sideways.
+$("#canvas").addEventListener("wheel", e => {
+  const ch = e.target.closest(".chs");
+  if (!ch || ch.scrollWidth <= ch.clientWidth) return;
+  e.preventDefault();
+  ch.scrollLeft += Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+}, { passive: false });
 
 $("#canvas").addEventListener("click", e => {
   if (swallowClick) { swallowClick = false; return; }
