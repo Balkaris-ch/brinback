@@ -30,7 +30,7 @@ import Network
 import ServiceManagement
 import WebKit
 
-let appVersion = "1.7.1"                 // must match the release tag (v + this): the updater compares them
+let appVersion = "1.7.2"                 // must match the release tag (v + this): the updater compares them
 let uiTitle = "Brinback"
 
 // MARK: - the desktop
@@ -1452,7 +1452,7 @@ enum SelfTest {
         Store.d = StoreData(); g.id = Store.newId(); Store.d.groups = [g]; Store.save(); Store.d = StoreData(); Store.load()
         check(Store.d.groups.first?.slots.count == 4, "groups.json saves and loads")
         check(Store.freeName("Platform") == "Platform 2", "a free name next to a taken one")
-        check(Updater.newer("1.7.1", than: "1.6.0") && Updater.newer("1.10.0", than: "1.9.3") && !Updater.newer("1.6.0", than: "1.6.0") && !Updater.newer("1.5.9", than: "1.6.0"), "versions compare by number, not by text")
+        check(Updater.newer("1.7.2", than: "1.6.0") && Updater.newer("1.10.0", than: "1.9.3") && !Updater.newer("1.6.0", than: "1.6.0") && !Updater.newer("1.5.9", than: "1.6.0"), "versions compare by number, not by text")
         try? FileManager.default.removeItem(at: Store.dir)
 
         // the server: token, Host check, state shape

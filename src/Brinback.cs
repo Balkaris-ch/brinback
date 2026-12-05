@@ -52,7 +52,7 @@ namespace Brinback
     // compares it with the tag of the latest release.
     static class AppInfo
     {
-        public const string Version = "1.7.1";
+        public const string Version = "1.7.2";
         public const string Repo = "Balkaris-ch/brinback";
     }
 
@@ -2173,7 +2173,7 @@ namespace Brinback
                     if (D.Dismissed == null) D.Dismissed = new List<string>();
                     D.Rules = Topics.Clean(D.Rules);
                     foreach (var g in D.Groups) if (g.Slots == null) g.Slots = new List<Slot>();
-                    // Kept on their own from layouts Organize made (1.7.1 did not tell them apart): not yours.
+                    // Kept on their own from layouts Organize made (1.7.2 did not tell them apart): not yours.
                     var junk = new HashSet<Group>(D.Groups.Where(g => !g.Org && Topics.OrganizeMade(g)));
                     if (junk.Count > 0) { D.Groups.RemoveAll(junk.Contains); Log.Write("store: " + junk.Count + " group(s) kept from Organize's own layouts removed"); }
                 }
@@ -2848,9 +2848,11 @@ namespace Brinback
                     return;
                 }
                 if (Store.D.Dismissed.Contains(members)) return;
-                // A layout of windows Organize put there is Organize's: it is not kept as one of yours.
-                var orgWins = new HashSet<long>(Store.D.Groups.Where(g => g.Org).SelectMany(g => openOf[g]));
-                if (handles.All(orgWins.Contains)) return;
+                // Windows that are all in groups already: a layout of them is not another group. It is
+                // what putting groups on screen (or Organize) leaves when several share a screen, and
+                // keeping it would make mixed groups and pull a kept group out of its own layout.
+                var inGroups = new HashSet<long>(openOf.Values.SelectMany(x => x));
+                if (handles.All(inGroups.Contains)) return;
 
                 Group grew = null; double best = 0;
                 foreach (var g in Store.D.Groups.Where(x => x.Snap && x.SnapScreen == d.MonName))
