@@ -398,6 +398,22 @@
   .orgg.ex { border-style: dashed; }
   .orgask { display: flex; gap: 10px; align-items: stretch; margin-top: 14px; }
   header .hb { height: 28px; padding: 0 10px; }
+  /* tell Brinback what to do */
+  .cmd { position: relative; flex: 0 1 460px; min-width: 200px; margin-left: 22px; }
+  .cmd input { width: 100%; height: 32px; background: var(--ink-2); border: 1px solid var(--line-3); color: var(--paper); padding: 0 12px; font: inherit; font-size: 13px; }
+  .cmd input:focus { outline: none; border-color: var(--signal); }
+  .cmd input:disabled { opacity: .5; }
+  .cmd.busy input { border-color: var(--signal); color: var(--mute); }
+  .cmdout { display: none; position: absolute; left: 0; top: 38px; width: min(560px, 80vw); z-index: 25; background: var(--ink-2); border: 1px solid var(--line-3); padding: 14px 16px; box-shadow: 0 18px 50px rgba(0,0,0,.6); }
+  .cmdout.show { display: block; }
+  .cmdout .done { color: var(--paper); font-weight: 500; margin-bottom: 6px; }
+  .cmdout .done.wait { color: var(--signal); animation: wpulse 1.4s ease-in-out infinite; }
+  .cmdout .done.warn { color: var(--amber); }
+  .cmdout ul { margin: 6px 0 0; padding: 0 0 0 16px; color: var(--mute); font-size: 12.5px; }
+  .cmdout li { margin: 3px 0; }
+  .cmdout .row2 { display: flex; gap: 8px; justify-content: flex-end; margin-top: 12px; }
+  .cmdout .btn { height: 30px; }
+  .cmdout code { display: block; margin-top: 8px; padding: 8px 10px; background: var(--ink); border: 1px solid var(--line-2); font: 12px var(--mono); user-select: all; word-break: break-all; }
   header .hb:disabled { opacity: .35; cursor: default; }
   .modal.hist { width: min(720px, 94vw); }
   .hist .hsec { margin: 22px 0 0; padding-top: 14px; border-top: 1px solid var(--line); }
@@ -455,6 +471,7 @@
   <header>
     <div class="brand"><div class="mark"><i></i><i></i><i></i><i></i></div><div class="wordmark">BRINBACK</div></div>
     <button class="update" id="update"></button>
+    <div class="cmd" id="cmd"><input id="cmdIn" autocomplete="off" spellcheck="false" placeholder="Tell Brinback what to do  ( . )"><div class="cmdout" id="cmdOut"></div></div>
     <div class="spacer"></div>
     <button class="btn ghost hb" id="undoBtn" disabled>Undo</button>
     <button class="btn ghost hb" id="histBtn" title="Every step Brinback took with your windows and groups - each one can be put back. And layouts you save by name.">History</button>
@@ -511,6 +528,7 @@ let pop = null;
 let hoverGroup = null;
 let dpick = null;                   // windows ticked in the found layout being looked at
 let drag = null;                    // a group or windows being moved on the map
+let cmdBusy = false;                // a sentence for Brinback is with Claude
 let hoverDet = null;                // a Windows snap group (chip) under the mouse
 let filter = localStorage.getItem("wg.filter") || "all";       // all | grouped | loose
 let zoomAll = localStorage.getItem("wg.zoomAll") === "1";        // selection: zoom to its screens, or show all
@@ -688,6 +706,10 @@ function render() {
                        : "Downloads Brinback " + up.version + " from GitHub, checks it, and restarts. Your groups stay as they are.";
     if (up.error && up.error !== shownUpdateError) { shownUpdateError = up.error; toast("Update did not go through: " + up.error, true); }
   }
+  const ci = $("#cmdIn");
+  ci.disabled = !S.ask && !cmdBusy;
+  ci.title = S.ask ? "Say it in your own words: \u201cput the website sessions side by side on Main\u201d, \u201cdelete the groups on Top left\u201d, \u201cminimize everything about invoices\u201d. Claude turns it into steps and Brinback does them - one Undo puts it all back."
+                   : "Needs the Claude Code program on this computer (it uses your own Claude sign-in).";
   const ud = $("#undoBtn");
   ud.disabled = !S.undo;
   ud.title = S.undo ? "Put back: " + S.undo + "  (Ctrl+Z)" : "Nothing to undo";
@@ -1765,6 +1787,61 @@ document.addEventListener("keydown", e => {
   if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "z") return;
   if (document.querySelector(".veil") || /INPUT|SELECT|TEXTAREA/.test((document.activeElement || {}).tagName || "")) return;
   e.preventDefault(); doUndo();
+});
+
+// ------------------------------------------------------------------ tell Brinback what to do
+// A sentence in the box at the top: Claude turns it into Brinback's own actions and they are done
+// straight away, as one step in History, so Undo puts all of it back. Closing windows is the one
+// thing nothing can undo: that asks first.
+function cmdShow(html) { const o = $("#cmdOut"); o.innerHTML = html; o.classList.toggle("show", !!html); }
+async function cmdSend() {
+  const inp = $("#cmdIn"), say = inp.value.trim();
+  if (!say || cmdBusy) return;
+  cmdBusy = true; $("#cmd").classList.add("busy");
+  cmdShow('<div class="done wait">Claude is on it \u2026</div><div class="orgnote">' + esc(say) + '</div>');
+  try {
+    const j = await act("command", { say });
+    cmdResult(j, say);
+  } catch (e) { cmdShow('<div class="done warn">' + esc(e.message) + '</div>'); }
+  finally { cmdBusy = false; $("#cmd").classList.remove("busy"); load(); }
+}
+function cmdResult(j, say) {
+  if (j.problem) {
+    cmdShow('<div class="done warn">' + esc(j.problem) + '</div>' + (j.signIn ? '<div class="orgnote">Run this once in a terminal, sign in, then try again:<code>' + esc(j.command || "") + '</code></div>' : ''));
+    return;
+  }
+  if (j.ask) { cmdShow('<div class="done">' + esc(j.ask) + '</div><div class="orgnote">Nothing was changed. Say it again with that.</div>'); $("#cmdIn").focus(); return; }
+  if (j.confirm) {
+    cmdShow('<div class="done warn">Close ' + plural(j.closing.length, "window") + '? This cannot be undone.</div><ul>' + j.closing.map(t => '<li>' + esc(t) + '</li>').join("") + '</ul>' +
+      (j.done ? '<div class="orgnote">' + esc(j.done) + '</div>' : '') +
+      '<div class="row2"><button class="btn ghost" data-c="no">Cancel</button><button class="btn danger" data-c="yes" data-id="' + esc(j.confirm) + '">Close them</button></div>');
+    return;
+  }
+  if (!j.said) { cmdShow('<div class="done">Nothing to do.</div>'); return; }
+  $("#cmdIn").value = "";
+  cmdShow('<div class="done">' + esc(j.done || "Done.") + '</div>' + (j.said.length ? '<ul>' + j.said.map(t => '<li>' + esc(t) + '</li>').join("") + '</ul>' : '') +
+    '<div class="row2"><button class="btn ghost" data-c="close">OK</button>' + (j.undo ? '<button class="btn" data-c="undo">Undo all of it</button>' : '') + '</div>');
+}
+$("#cmdIn").addEventListener("keydown", e => {
+  if (e.key === "Enter") { e.preventDefault(); cmdSend(); }
+  if (e.key === "Escape") { cmdShow(""); e.target.blur(); }
+});
+$("#cmdOut").addEventListener("click", async e => {
+  const b = e.target.closest("[data-c]"); if (!b) return;
+  const c = b.dataset.c;
+  if (c === "close" || c === "no") { cmdShow(""); return; }
+  if (c === "undo") { cmdShow(""); doUndo(); return; }
+  if (c === "yes") {
+    b.disabled = true;
+    try { const j = await act("commandRun", { id: b.dataset.id }); cmdResult(j); } catch (err) { cmdShow('<div class="done warn">' + esc(err.message) + '</div>'); }
+    load();
+  }
+});
+document.addEventListener("mousedown", e => { if (!cmdBusy && !e.target.closest("#cmd")) cmdShow(""); });
+document.addEventListener("keydown", e => {
+  if (e.key !== "." || e.ctrlKey || e.altKey || e.metaKey) return;
+  if (document.querySelector(".veil") || /INPUT|SELECT|TEXTAREA/.test((document.activeElement || {}).tagName || "")) return;
+  e.preventDefault(); $("#cmdIn").focus();
 });
 
 // ------------------------------------------------------------------ history and layouts

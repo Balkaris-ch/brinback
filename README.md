@@ -120,6 +120,14 @@ other app's windows too.
   short excerpts, not the conversations - and runs with no tools. A name alone says too little
   ("Fix it" can be about anything), so this is what lets it tell what each session is about. Without Claude
   Code the box is not there and the areas still work by hand. Windows only for now.
+- **Tell it what to do.** The box at the top (or press `.`) takes a sentence - "put the website
+  sessions side by side on Main", "delete the groups on Top left", "minimize everything about
+  invoices", "move the deck group to the right and call it Pitch". Claude turns it into Brinback's
+  own actions and they are done at once: deploy, bring to front, minimize, move, arrange, save,
+  add to or take out of a group, rename, delete, save or put back a layout, undo. All of it is one
+  step in History, so one Undo puts it back. Closing windows cannot be undone, so that asks first.
+  Claude is sent the sentence, your screens, your groups, the open windows' names and, for Claude
+  sessions, the short excerpts described under Organize - through Claude Code and your own sign-in.
 - **See which sessions are working.** A session where Claude is in the middle of a turn gets a
   pulsing dot - on the map, in the list, and on its group's tab and row. The *Working* filter shows
   those sessions together with the rest of their group, so you can deploy or bring up the group as
