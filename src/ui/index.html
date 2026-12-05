@@ -498,7 +498,7 @@
         <span class="legend cap"><span class="lg g" id="lgG"></span><span class="lg" id="lgU"></span></span>
         <div class="spacer"></div>
         <div class="swrap"><input class="search" id="search" placeholder="Search name or topic  ( / )" autocomplete="off" spellcheck="false"><div class="sres" id="sres"></div></div>
-        <div class="seg" id="filter" title="Which windows to show"><button data-f="all">All</button><button data-f="grouped">Grouped</button><button data-f="loose">Not grouped</button><button data-f="working" title="Sessions Claude is working in right now, each with the rest of its group">Working</button></div>
+        <div class="seg" id="filter" title="Which windows to show"><button data-f="all">All</button><button data-f="grouped">Grouped</button><button data-f="loose">Not grouped</button><button data-f="working" title="Sessions Claude is working in right now - in a turn, or with a background workflow or agent running - each with the rest of its group">Working</button></div>
         <div class="seg" id="scope"><button data-s="claude">Claude</button><button data-s="all">All apps</button></div>
         <div class="seg scrs" id="scrs" style="display:none"></div>
         <div class="seg" id="zoom" title="With a group or layout selected: show only its screens, larger"><button data-z="fit">Zoom</button><button data-z="all">All screens</button></div>
@@ -972,8 +972,8 @@ function slotVis(sl) {
 }
 const isMac = () => !!S && S.platform === "mac";
 const matches = w => !query || (w.title || "").toLowerCase().includes(query) || topicHits().has(w.h);
-// Working: Claude is in the middle of a turn in that session (the app reads it from the end of the
-// session's conversation). The Working filter shows a working session together with its group -
+// Working: Claude is in the middle of a turn in that session, or a workflow or agent it started in the
+// background is still running (the app reads it from the end of the session's conversation). The Working filter shows a working session together with its group -
 // the whole group, so you see where it belongs and can deploy or bring it up as one.
 let wgFor = null, wgSet = new Set();
 function workingGroups() {

@@ -52,7 +52,7 @@ namespace Brinback
     // compares it with the tag of the latest release.
     static class AppInfo
     {
-        public const string Version = "1.8.2";
+        public const string Version = "1.8.3";
         public const string Repo = "Balkaris-ch/brinback";
     }
 
@@ -998,14 +998,24 @@ namespace Brinback
             return res;
         }
 
-        // Which open sessions are working right now - Claude is in the middle of a turn. The Claude
-        // app's session record does not say; the conversation does. While a turn runs, Claude's last
-        // message ends in a tool call (or is still being written) and the file keeps growing; a turn
-        // that is over ends with Claude's answer ("end_turn"), and one you stopped with an
-        // "[Request interrupted" line. Only the end of the newest conversation file is read, and only
-        // again once that file has changed. Nothing written for 30 minutes is not working.
-        static readonly Dictionary<string, KeyValuePair<DateTime, bool>> busy = new Dictionary<string, KeyValuePair<DateTime, bool>>();
+        // Which open sessions are working right now - Claude is in the middle of a turn, or a
+        // workflow or agent it started in the background is still running. The Claude app's session
+        // record does not say; the conversation does. While a turn runs, Claude's last message ends
+        // in a tool call (or is still being written) and the file keeps growing; a turn that is over
+        // ends with Claude's answer ("end_turn"), and one you stopped with an "[Request interrupted"
+        // line. Only the end of the newest conversation file is read, and only again once that file
+        // has changed. A turn with nothing written for 30 minutes is not working.
+        // Background work: a "Workflow launched in background" or "Async agent launched" answer
+        // that no task notification has closed yet - and, since a session that was shut down never
+        // sends one, only while its agents are still writing (something in the session's
+        // subagents folder changed in the last 15 minutes). Background commands and monitors do
+        // not count: those are mostly servers and watchers, not work.
+        static readonly Dictionary<string, Busy> busy = new Dictionary<string, Busy>();
         static readonly Regex StopRx = new Regex("\"stop_reason\":(null|\"([a-z_]+)\")", RegexOptions.Compiled);
+        static readonly Regex LaunchRx = new Regex("\"tool_use_id\":\"([^\"]+)\",\"type\":\"tool_result\",\"content\":(?:\\[\\{\"type\":\"text\",\"text\":)?\"(?:Workflow launched in background|Async agent launched)", RegexOptions.Compiled);
+        static readonly Regex ClosedRx = new Regex("<tool-use-id>([^<]+)</tool-use-id>", RegexOptions.Compiled);
+
+        class Busy { public DateTime At; public bool Turn; public bool Background; }
 
         public static HashSet<long> Working(List<Win> open)
         {
@@ -1017,18 +1027,37 @@ namespace Brinback
                 lock (gate) { Doc d; if (!docs.TryGetValue(x.Value, out d)) continue; paths = d.Done.Keys.ToList(); }
                 string p = null; DateTime at = DateTime.MinValue;
                 foreach (var q in paths) { try { var t = File.GetLastWriteTimeUtc(q); if (t > at) { at = t; p = q; } } catch { } }
-                if (p == null || (DateTime.UtcNow - at).TotalMinutes > 30) continue;
-                KeyValuePair<DateTime, bool> c; bool w;
-                lock (busy) { if (busy.TryGetValue(p, out c) && c.Key == at) { if (c.Value) res.Add(x.Key.Handle); continue; } }
-                w = MidTurn(p);
-                lock (busy) busy[p] = new KeyValuePair<DateTime, bool>(at, w);
-                if (w) res.Add(x.Key.Handle);
+                if (p == null) continue;
+                Busy c;
+                lock (busy) { if (!busy.TryGetValue(p, out c) || c.At != at) c = null; }
+                if (c == null)
+                {
+                    c = new Busy { At = at };
+                    c.Turn = MidTurn(p, out c.Background);
+                    lock (busy) busy[p] = c;
+                }
+                if ((c.Turn && (DateTime.UtcNow - at).TotalMinutes <= 30) || (c.Background && AgentsWriting(p)))
+                    res.Add(x.Key.Handle);
             }
             return res;
         }
 
-        static bool MidTurn(string path)
+        // Anything in the session's subagents folder (background agents, workflows) written lately.
+        static bool AgentsWriting(string path)
         {
+            try
+            {
+                var dir = new DirectoryInfo(Path.Combine(Path.GetDirectoryName(path), Path.GetFileNameWithoutExtension(path), "subagents"));
+                if (!dir.Exists) return false;
+                var since = DateTime.UtcNow.AddMinutes(-15);
+                return dir.EnumerateFiles("*", SearchOption.AllDirectories).Any(f => f.LastWriteTimeUtc > since);
+            }
+            catch { return false; }
+        }
+
+        static bool MidTurn(string path, out bool background)
+        {
+            background = false;
             try
             {
                 using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
@@ -1038,6 +1067,14 @@ namespace Brinback
                     var buf = new byte[n]; int got = 0;
                     while (got < n) { int r = fs.Read(buf, got, (int)(n - got)); if (r <= 0) break; got += r; }
                     var lines = Encoding.UTF8.GetString(buf, 0, got).Split('\n');
+                    var launched = new HashSet<string>(); var closed = new HashSet<string>();
+                    foreach (var l in lines)
+                    {
+                        foreach (Match m in LaunchRx.Matches(l)) launched.Add(m.Groups[1].Value);
+                        if (l.IndexOf("<tool-use-id>", StringComparison.Ordinal) >= 0)
+                            foreach (Match m in ClosedRx.Matches(l)) closed.Add(m.Groups[1].Value);
+                    }
+                    background = launched.Any(id => !closed.Contains(id));
                     for (int i = lines.Length - 1; i >= 0; i--)
                     {
                         string l = lines[i];

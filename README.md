@@ -128,10 +128,10 @@ other app's windows too.
   step in History, so one Undo puts it back. Closing windows cannot be undone, so that asks first.
   Claude is sent the sentence, your screens, your groups, the open windows' names and, for Claude
   sessions, the short excerpts described under Organize - through Claude Code and your own sign-in.
-- **See which sessions are working.** A session where Claude is in the middle of a turn gets a
-  pulsing dot - on the map, in the list, and on its group's tab and row. The *Working* filter shows
+- **See which sessions are working.** A session where Claude is in the middle of a turn, or where a
+  workflow or agent it started in the background is still running, gets a pulsing dot - on the map, in the list, and on its group's tab and row. The *Working* filter shows
   those sessions together with the rest of their group, and brings them to the front on your screens,
-  each working session with its whole group (nothing moves; *Bring working to front* does it again). It is read from the end of each session's conversation on your computer.
+  each working session with its whole group, right under Brinback's own window (nothing moves; *Bring working to front* does it again). It is read from the end of each session's conversation on your computer.
 - **Move things on the map.** Drag a group's tab onto another screen and its windows go to the
   same places there, snapped as before; the group keeps them there. With a group open, drag its
   windows. Drag any window to move it - it lands exactly where you drop it; drag one of several
