@@ -1477,7 +1477,7 @@ function bringWorking(quiet) {
   const hs = workingRanked();
   if (!hs.length) { if (!quiet) toast("Claude is not working in any open session right now."); return; }
   const n = winsInScope().filter(x => x.working).length;
-  run("frontSubject", { handles: hs }, true)
+  run("frontSubject", { handles: hs, stay: true }, true)
     .then(() => toast(plural(n, "working session") + (hs.length > n ? " and the rest of " + (n === 1 ? "its group" : "their groups") : "") + " in front - " + plural(hs.length, "window") + "."), () => {});
 }
 $("#zoom").addEventListener("click", e => {

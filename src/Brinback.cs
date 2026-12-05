@@ -52,7 +52,7 @@ namespace Brinback
     // compares it with the tag of the latest release.
     static class AppInfo
     {
-        public const string Version = "1.8.1";
+        public const string Version = "1.8.2";
         public const string Repo = "Balkaris-ch/brinback";
     }
 
@@ -3798,10 +3798,17 @@ namespace Brinback
 
         // A subject's sessions on top where they are, the most relevant (first) on top and with
         // the keyboard; each one gets the green frame so they are easy to spot across the screens.
-        public static int Subject(List<Win> ranked)
+        // stay: Brinback's own window stays on top and keeps the keyboard - the sessions come up
+        // right under it (asked for when Working brings the working sessions up).
+        public static int Subject(List<Win> ranked, bool stay = false)
         {
             var wins = ranked.AsEnumerable().Reverse().ToList();
-            Bring(wins);
+            if (!stay) Bring(wins);
+            else
+            {
+                foreach (var w in wins) Desk.Raise(w.Handle);
+                foreach (var ui in Desk.FindAllUi()) Desk.Raise(ui.ToInt64());
+            }
             foreach (var w in ranked.Take(8)) { long h = w.Handle; ThreadPool.QueueUserWorkItem(_ => { try { Pulse(h); } catch (Exception e) { Log.Write("pulse: " + e.Message); } }); }
             return wins.Count;
         }
@@ -4930,7 +4937,7 @@ namespace Brinback
                     string about = S(b, "about");
                     string what = string.IsNullOrWhiteSpace(about) ? "" : " about " + UiFont.Plain(about.Trim());
                     if (op == "sideBySide") return Ok(Front.SideBySide(ranked));
-                    int n = Front.Subject(ranked);
+                    int n = Front.Subject(ranked, B(b, "stay"));
                     Log.Write("front: " + n + " session(s) of a subject");
                     return Ok((n == 1 ? "1 session" : n + " sessions") + what + " in front, the best match on top.");
                 }
