@@ -1286,7 +1286,7 @@ function openOrganize() {
   document.body.appendChild(v);
   const body = v.querySelector("#orgBody"), askEl = v.querySelector("#orgAsk"), go = v.querySelector('[data-a="1"]');
   let skip; try { skip = new Set(JSON.parse(localStorage.getItem("wg.orgSkip") || "[]")); } catch (e) { skip = new Set(); }
-  let plan = null, closed = false, seq = 0, rules = { areas: [], extras: [], said: null }, folders = [], askShown = false, asking = false;
+  let plan = null, closed = false, seq = 0, rules = { areas: [], extras: [], extraBunches: [], said: null, keep: true }, folders = [], askShown = false, asking = false;
   const close = () => { closed = true; v.remove(); };
   const shapeOf = g => ((S.arrange || {})[g.handles.length] || []).find(s => s.id === g.layout);
   const saveSkip = () => { try { localStorage.setItem("wg.orgSkip", JSON.stringify([...skip])); } catch (err) { } };
@@ -1311,7 +1311,11 @@ function openOrganize() {
     const all = j.screens || [];
     const screens = '<div class="orgscr"><span class="cap">Screens to use</span>' + all.map(s =>
       '<label><input type="checkbox" data-scr="' + esc(s.name) + '"' + (skip.has(s.name) ? '' : ' checked') + '>' + esc(s.name) +
-      ' <i>' + s.w + '&times;' + s.h + (s.primary ? ' &middot; main' : '') + '</i></label>').join("") + '</div>';
+      ' <i>' + s.w + '&times;' + s.h + (s.primary ? ' &middot; main' : '') + '</i></label>').join("") + '</div>' +
+      '<div class="orgscr"><label><input type="checkbox" data-keep="1"' + (rules.keep !== false ? ' checked' : '') + '>Leave my groups as they are</label>' +
+      '<i class="orgp">' + (rules.keep !== false
+        ? (j.kept ? plural(j.kept, "session") + ' in ' + plural(j.keptGroups, "of your groups", "of your groups") + ' stay where they are' : 'none of your groups has an open session')
+        : 'the sessions in your groups are organized too') + '</i></div>';
     const chips = (sel, attr) => all.filter(s => !skip.has(s.name)).map(s =>
       '<button class="orgc' + (sel.indexOf(s.name) >= 0 ? ' on' : '') + '" ' + attr + ' data-s="' + esc(s.name) + '">' + esc(s.name) + '</button>').join("");
     const areas = '<div class="orga"><div class="cap">Areas' + (rules.areas.length ? '' : ' &middot; none yet, so sessions are grouped by what belongs together') + '</div>' +
@@ -1360,7 +1364,8 @@ function openOrganize() {
       } else {
         (j.skip || []).forEach(s => skip.add(s)); saveSkip();
         note.className = "orgnote ok";
-        note.textContent = "Done: " + plural(j.rules.areas.length, "area") + " set up from what you said - see below, and change anything by hand or by saying it." + (j.note ? " " + j.note : "");
+        note.textContent = "Done: " + plural(j.rules.areas.length, "area") + " set up from what you said" + (j.rules.keep ? ", your own groups left as they are" : "") +
+          " - see the plan below before anything moves, and change anything by hand or by saying it again." + (j.note ? " " + j.note : "");
       }
     } catch (e) { if (!closed) { note.className = "orgnote warn"; note.textContent = e.message; } }
     asking = false; btn.disabled = false; btn.textContent = "Set it up";
@@ -1369,6 +1374,7 @@ function openOrganize() {
   v.addEventListener("change", e => {
     const t = e.target, s = t.getAttribute("data-scr");
     if (s != null) { if (t.checked) skip.delete(s); else skip.add(s); saveSkip(); refresh(); return; }
+    if (t.hasAttribute("data-keep")) { rules.keep = t.checked; saveRules(); return; }
     const an = t.getAttribute("data-an"), aw = t.getAttribute("data-aw");
     if (an != null) { rules.areas[+an].name = t.value.trim() || rules.areas[+an].name; saveRules(); }
     if (aw != null) {
@@ -1390,11 +1396,11 @@ function openOrganize() {
     if (a === "add") {
       let k = rules.areas.length + 1, name = "Area " + k;
       while (rules.areas.some(x => x.name.toLowerCase() === name.toLowerCase())) name = "Area " + (++k);
-      rules.areas.push({ name, screens: [], folders: [], words: [], sessions: [] }); await saveRules();
+      rules.areas.push({ name, screens: [], folders: [], words: [], sessions: [], bunches: [] }); await saveRules();
       const inp = v.querySelector('[data-an="' + (rules.areas.length - 1) + '"]'); if (inp) { inp.focus(); inp.select(); }
       return;
     }
-    if (a === "clear") { rules = { areas: [], extras: [], said: null }; saveRules(); return; }
+    if (a === "clear") { rules = { areas: [], extras: [], extraBunches: [], said: null, keep: rules.keep }; saveRules(); return; }
     const toggle = (list, s) => { const i = list.indexOf(s); if (i >= 0) list.splice(i, 1); else list.push(s); };
     if (t.hasAttribute("data-as")) { toggle(rules.areas[+t.getAttribute("data-as")].screens, t.getAttribute("data-s")); saveRules(); return; }
     if (t.hasAttribute("data-es")) { toggle(rules.extras, t.getAttribute("data-s")); saveRules(); return; }

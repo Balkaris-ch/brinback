@@ -81,8 +81,8 @@ ARRANGE = {
   "4": [dict(id="grid", name="Grid 2 x 2", boxes=[[0,0,.5,.5],[.5,0,.5,.5],[0,.5,.5,.5],[.5,.5,.5,.5]]), dict(id="columns", name="Four columns", boxes=[[0,0,.25,1],[.25,0,.25,1],[.5,0,.25,1],[.75,0,.25,1]]),
         dict(id="halfThree", name="Half and three stacked", boxes=[[0,0,.5,1],[.5,0,.5,T],[.5,T,.5,T],[.5,TT,.5,T]])],
 }
-STATE = dict(monitors=M, arrange=ARRANGE, windows=W, groups=G, detected=D, detectedAll=D, claudeFound=True, version="1.7.0", platform="windows",
-             update=dict(version="1.7.0", working=False, error=None) if "--update" in sys.argv else None,   # shows the Update button
+STATE = dict(monitors=M, arrange=ARRANGE, windows=W, groups=G, detected=D, detectedAll=D, claudeFound=True, version="1.7.1", platform="windows",
+             update=dict(version="1.7.1", working=False, error=None) if "--update" in sys.argv else None,   # shows the Update button
             
              settings=dict(autoRestore=True, startWithWindows=True, keepSnaps=False, hotkey="Ctrl+Alt+Shift+C", hotkeyProblem=None))
 
@@ -118,15 +118,15 @@ class H(http.server.BaseHTTPRequestHandler):
             RULES.clear(); RULES.update(body.get("rules") or {})
             return self.send(200, json.dumps(dict(ok=True)), "application/json")
         if op == "organizeAsk":   # what Claude would make of the sentence, made up
-            RULES.clear(); RULES.update(dict(said=body.get("say"), extras=["Top right"], areas=[
+            RULES.clear(); RULES.update(dict(said=body.get("say"), keep=True, extras=["Top right"], areas=[
                 dict(name="Website", screens=["Left", "Top left"], folders=[], words=["website", "design"], sessions=["Copy review", "Analytics"]),
                 dict(name="Pitch", screens=["Main"], folders=[], words=["pitch", "market"], sessions=["Interview notes", "Competitor map"])]))
             return self.send(200, json.dumps(dict(rules=RULES, skip=["Far right"], note="")), "application/json")
         if op == "organizePlan":
             skip = set(body.get("skip") or [])
             use = [m for m in sorted(M, key=lambda m: (not m["primary"], m["x"])) if m["name"] not in skip]
-            rules = dict(areas=RULES.get("areas") or [], extras=RULES.get("extras") or [], said=RULES.get("said"))
-            base = dict(screens=M, rules=rules, ask=True, folders=["website", "research"])
+            rules = dict(areas=RULES.get("areas") or [], extras=RULES.get("extras") or [], said=RULES.get("said"), keep=RULES.get("keep", True))
+            base = dict(screens=M, rules=rules, ask=True, folders=["website", "research"], kept=0, keptGroups=0)
             if not use: return self.send(200, json.dumps(dict(base, problem="Every screen is left out - tick at least one.")), "application/json")
             if rules["areas"]:   # by areas: a session belongs where it was put, or where a word of the area is in its name
                 names = {m["name"]: m for m in use}

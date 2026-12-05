@@ -97,10 +97,13 @@ other app's windows too.
   an *area* has a name, the words or project folders that mark its sessions, and its screens.
   An area's sessions are spread over its screens; everything that fits no area is an *extra*,
   packed four to a screen on the screens you give the extras. The areas are kept, so the next
-  Organize is one click.
+  Organize is one click. Your own groups are left as they are: their sessions are not moved,
+  and the extras stay off their screens (untick *Leave my groups as they are* to organize them too).
 - **Or tell it in words.** Type a sentence in Organize sessions - "client work on the two left
   screens, the website on Main, everything else packed on Top right, nothing on the small one" -
-  and Claude turns it into those areas, shown before anything moves. This runs through the Claude
+  and Claude turns it into those areas, shown before anything moves. Inside each area it also
+  puts the sessions that work on the same thing together, and names each group for it. A new
+  sentence replaces the areas, unless it says "also" or "change". This runs through the Claude
   Code program already on your computer and your own Claude sign-in: Brinback holds no key and
   no account. Claude is sent your sentence, your screens and one line per open session (name,
   project, what it did last) - not the conversations - and runs with no tools. Without Claude
