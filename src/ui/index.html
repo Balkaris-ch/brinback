@@ -513,6 +513,14 @@ let hoverDet = null;                // a Windows snap group (chip) under the mou
 let filter = localStorage.getItem("wg.filter") || "all";       // all | grouped | loose
 let zoomAll = localStorage.getItem("wg.zoomAll") === "1";        // selection: zoom to its screens, or show all
 let screenZoom = null;              // a screen shown alone and large (click its name); null: all of them
+// What you are looking at survives a reload of the window (a right-click offers Refresh): the
+// screen shown alone and the group or layout open. A group or screen that is gone by then is
+// dropped when the state comes in.
+try {
+  const kept = JSON.parse(sessionStorage.getItem("wg.where") || "null");
+  if (kept) { if (kept.view && /^(live|group|detected)$/.test(kept.view.kind)) view = kept.view; if (typeof kept.screen === "number") screenZoom = kept.screen; }
+} catch (e) { }
+function keepWhere() { try { sessionStorage.setItem("wg.where", JSON.stringify({ view, screen: screenZoom })); } catch (e) { } }
 let query = "";
 let shownUpdateError = null;
 
@@ -688,12 +696,14 @@ function render() {
   document.querySelectorAll("#scope button").forEach(b => b.classList.toggle("on", b.dataset.s === scope));
   document.querySelectorAll("#filter button").forEach(b => b.classList.toggle("on", b.dataset.f === filter));
   document.querySelectorAll("#zoom button").forEach(b => b.classList.toggle("on", (b.dataset.z === "all") === zoomAll));
-  $("#zoom").style.display = view.kind === "live" ? "none" : "";
+  $("#zoom").style.display = view.kind === "live" || screenZoom != null ? "none" : "";
   const fm = focusMons();
   $("#zoom").querySelector('[data-z="all"]').textContent = "All screens" + (fm && !zoomAll && S.monitors.length > fm.size ? " (" + (S.monitors.length - fm.size) + " more)" : "");
   if (screenZoom != null && !S.monitors.some(m => m.i === screenZoom)) screenZoom = null;
   $("#backAll").style.display = view.kind === "live" && screenZoom == null ? "none" : "";
   if (view.kind === "detected" && !curDetected()) { view = { kind: "live" }; dpick = null; }
+  if (view.kind === "detected" && !dpick) { const d = curDetected(); dpick = d ? new Set(d.handles) : null; }
+  keepWhere();
   renderGroups();
   renderDetected();
   renderStage();
@@ -941,7 +951,11 @@ const passes = (w, st) => (filter === "all" ? true : filter === "working" ? (w.w
 
 // The screens the current selection is on.
 function focusMons() {
-  if (view.kind === "live") return screenZoom != null ? new Set([screenZoom]) : null;
+  // A screen shown on its own stays on its own - through picking a group or a layout on it, removing
+  // a window, deleting a group - until you leave it (its name again, Esc, or Everything). 1.7.6
+  // dropped back to every screen as soon as a group was selected.
+  if (screenZoom != null) return new Set([screenZoom]);
+  if (view.kind === "live") return null;
   if (view.kind === "detected") { const d = curDetected(); return d ? new Set([d.mon]) : null; }
   if (view.kind === "group") {
     const gr = S.groups.find(x => x.id === view.id);
@@ -991,7 +1005,7 @@ function renderStage() {
   const c = $("#canvas");
   if (!S.monitors.length) { setHTML(c, ""); return; }
   const focus = focusMons();
-  const alone = view.kind === "live" && screenZoom != null;       // one screen, clicked by its name
+  const alone = screenZoom != null;       // one screen, clicked by its name
   const zoomed = !!focus && (!zoomAll || alone);
   const mons = zoomed ? S.monitors.filter(m => focus.has(m.i)) : S.monitors;
   const wins = winsInScope().filter(w => !w.min);
@@ -1987,9 +2001,7 @@ $("#canvas").addEventListener("click", e => {
   const zm = e.target.closest("[data-zm]");
   if (zm) {
     const i = +zm.getAttribute("data-zm");
-    const back = view.kind === "live" && screenZoom === i;
-    screenZoom = back ? null : i;
-    if (view.kind !== "live") { view = { kind: "live" }; dpick = null; }
+    screenZoom = screenZoom === i ? null : i;
     closePop(); render(); return;
   }
   const gl = e.target.closest("[data-gsel]");
