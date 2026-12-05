@@ -341,6 +341,16 @@
   .sres .sr.go { animation: go .6s ease-out; }
   @keyframes go { 0% { background: rgba(37, 247, 22, .28); } 100% { background: var(--ink-3); } }
   .sres .sf { padding: 10px 16px; border-top: 1px solid var(--line); color: var(--mute-2); font-size: 12px; }
+  /* everything found at once: on top where it is, or side by side on one screen */
+  .sres .sact { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 16px 12px; }
+  .sres .sact button { height: 26px; padding: 0 10px; font-size: 12px; background: var(--ink-3); border: 1px solid var(--line-2); color: var(--paper); cursor: pointer; border-radius: 2px; }
+  .sres .sact button:hover { border-color: var(--signal); }
+  .sres .sact button.ai { color: var(--signal); }
+  .sres .sact button:disabled { opacity: .5; cursor: default; }
+  .sres .why { color: var(--signal); font-size: 12px; margin-top: 4px; }
+  .sres .sf a { color: var(--paper); cursor: pointer; text-decoration: underline; }
+  .sres .sf.warn { color: var(--amber); }
+  .sres .sf code { display: block; margin-top: 6px; font: 11px/1.4 var(--mono); color: var(--paper); user-select: all; word-break: break-all; }
 
   /* ---------- organize sessions */
   .modal.org { width: min(860px, 94vw); max-height: 90vh; overflow: auto; }
@@ -1294,7 +1304,7 @@ function openOrganize() {
   function showAsk(found) {
     if (askShown) return; askShown = true;
     askEl.innerHTML = found
-      ? '<div class="orgask"><textarea id="orgSay" rows="2" placeholder="Tell it how, in your own words - which sessions belong together and which screens they get. For example: client work on the two left screens, the website on Main, everything else packed on Top right, nothing on the small screen."></textarea>' +
+      ? '<div class="orgask"><textarea id="orgSay" rows="2" placeholder="Tell it how, in your own words - which sessions belong together and which screens they get. For example: client work on the two left screens, the website on Main, everything else packed on Top right, nothing on the small screen. Or just: show me everything about the website."></textarea>' +
         '<button class="btn" data-a="ask">Set it up</button></div>' +
         '<div class="orgnote" id="orgAskNote">Claude turns your sentence into the areas below, through Claude Code on this computer and your own Claude sign-in. It is sent your sentence and one line per open session (name, project, what it did last) - not the conversations.</div>'
       : '<div class="orgnote">To set this up by saying it in words, Claude Code has to be on this computer. The areas below work without it.</div>';
@@ -1358,6 +1368,7 @@ function openOrganize() {
     try {
       const j = await act("organizeAsk", { say });
       if (closed) return;
+      if (j.show) { asking = false; close(); showSubject(j.show, j.note); return; }
       if (j.problem) {
         note.className = "orgnote warn";
         note.innerHTML = esc(j.problem) + (j.signIn && j.command ? ' Sign it in once: open a terminal, run this and follow the browser page, then press Set it up again.<code>' + esc(j.command) + '</code>' : '');
@@ -1452,8 +1463,13 @@ function ago(ms) {
   return d < 14 ? "active " + d + (d === 1 ? " day ago" : " days ago") : "active " + Math.round(d / 7) + " weeks ago";
 }
 const isOld = ms => !!ms && Date.now() - ms > 7 * 864e5;      // a week untouched: maybe not needed any more
+// Claude's own pick of the sessions about what was typed (by meaning, not only the words): once
+// it answers, the list is Claude's until the search changes.
+let sClaude = null;
+function claudeOn() { return sClaude && sClaude.q === query; }
 function searchRows() {
   if (!query) return [];
+  if (claudeOn() && sClaude.results) return sClaude.results.filter(r => winByH(r.h)).map(r => ({ h: r.h, title: r.title, why: "picked by Claude", ai: r.why }));
   const rank = w => { const t = (w.title || "").toLowerCase(); return t === query ? 0 : t.startsWith(query) ? 1 : 2; };
   const named = winsInScope().filter(w => (w.title || "").toLowerCase().includes(query)).sort((a, b) => rank(a) - rank(b) || a.z - b.z);
   const seen = new Set(named.map(w => w.h));
@@ -1483,15 +1499,56 @@ function renderSearch() {
     return (a.status ? '<div class="ab">' + hl(a.status, query) + '</div>' : a.last ? '<div class="ab">' + hl(a.last, query) + '</div>' : '') +
       (a.needs ? '<div class="ab need">Waiting on you: ' + hl(a.needs, query) + '</div>' : '');
   };
-  const foot = query.length < 2 ? "Type one more letter to search what sessions are about."
-             : reading ? "Reading what was said in your sessions … " + sData.read + " of " + sData.total + " - more results as they come in."
-             : !rows.length ? "No window is called that, and no open Claude session talks about it." : "";
-  setHTML(el, (rows.length ? '<div class="sh cap">' + plural(rows.length, "match", "matches") + ' &middot; click or Enter brings it to the front</div>' : '') +
-    rows.map((r, i) => '<div class="sr' + (i === sSel ? " on" : "") + '" data-sh="' + r.h + '"><div class="t"><span>' + hl(r.title, query) + '</span>' +
-      '<span class="meta">' + esc(r.why) + ' &middot; ' + esc(monName((winByH(r.h) || {}).mon)) + '</span></div>' + sub(r.h) + about(r.h) +
-      (r.snippet ? '<div class="snip" title="Where it was said">' + hl(r.snippet, query) + '</div>' : '') + '</div>').join("") +
-    (foot ? '<div class="sf">' + esc(foot) + '</div>' : ''));
+  const ai = claudeOn(), asking = ai && sClaude.asking;
+  let foot = "", footCls = "sf";
+  if (asking) foot = esc("Claude is reading the list of your open sessions to pick the ones about \u201c" + sClaude.q + "\u201d \u2026 about ten seconds.");
+  else if (ai && sClaude.problem) {
+    footCls = "sf warn";
+    foot = esc(sClaude.problem) + (sClaude.command ? ' Sign Claude Code in once: run this in a terminal, then ask again.<code>' + esc(sClaude.command) + '</code>' : '') + ' <a data-sback="1">Back to the word matches</a>';
+  }
+  else if (ai) foot = (sClaude.note ? esc(sClaude.note) + ' ' : '') + (rows.length ? '' : 'Claude found no open session about that. ') + '<a data-sback="1">Back to the word matches</a>';
+  else if (query.length < 2) foot = esc("Type one more letter to search what sessions are about.");
+  else if (reading) foot = esc("Reading what was said in your sessions \u2026 " + sData.read + " of " + sData.total + " - more results as they come in.");
+  else if (!rows.length) foot = esc("No window is called that, and no open Claude session talks about it.") + (S.ask ? " Ask Claude, it goes by meaning." : "");
+  // Everything found at once - and Claude, for what the words alone miss.
+  const n = rows.length, many = n > 4 ? "Best 4 side by side" : "Side by side";
+  const acts = (n > 1 ? '<button data-sall="front" title="Shift+Enter">Bring all ' + n + ' to front</button>' +
+                        '<button data-sall="side" title="On the screen most of them are on. Not saved as a group.">' + many + '</button>' : '') +
+               (S.ask && query.length >= 3 && !ai ? '<button class="ai" data-sask="1" title="Ctrl+Enter">Ask Claude what is about this</button>' : '') +
+               (asking ? '<button class="ai" disabled>Asking Claude \u2026</button>' : '');
+  const cap = ai && !asking && !sClaude.problem ? 'Claude picked ' + plural(n, "session") + ' about \u201c' + esc(sClaude.about || sClaude.q) + '\u201d'
+            : n ? plural(n, "match", "matches") + ' &middot; click or Enter brings one to the front' : '';
+  setHTML(el, (cap || acts ? '<div class="sh cap">' + cap + '</div>' : '') + (acts ? '<div class="sact">' + acts + '</div>' : '') +
+    (asking ? '' : rows.map((r, i) => '<div class="sr' + (i === sSel ? " on" : "") + '" data-sh="' + r.h + '"><div class="t"><span>' + hl(r.title, query) + '</span>' +
+      '<span class="meta">' + esc(r.why) + ' &middot; ' + esc(monName((winByH(r.h) || {}).mon)) + '</span></div>' + sub(r.h) +
+      (r.ai ? '<div class="why">' + esc(r.ai) + '</div>' : '') + about(r.h) +
+      (r.snippet ? '<div class="snip" title="Where it was said">' + hl(r.snippet, query) + '</div>' : '') + '</div>').join("")) +
+    (foot ? '<div class="' + footCls + '">' + foot + '</div>' : ''));
   el.classList.add("show");
+}
+// All of them: on top where they are (the best match on top), or the best four side by side.
+function allFromSearch(how) {
+  const rows = searchRows(); if (!rows.length) return;
+  const about = claudeOn() ? (sClaude.about || sClaude.q) : query;
+  run(how === "side" ? "sideBySide" : "frontSubject", { handles: rows.map(r => r.h), about });
+}
+async function askClaudeSearch() {
+  const q = query; if (!q || q.length < 3 || !S.ask || (claudeOn() && sClaude.asking)) return;
+  sClaude = { q, asking: true }; sSel = 0; renderSearch();
+  let j;
+  try { j = await act("findAsk", { q }); } catch (e) { j = { problem: e.message }; }
+  if (!sClaude || sClaude.q !== q) return;
+  sClaude = { q, about: j.about, results: j.results || null, note: j.note, problem: j.problem, command: j.signIn ? j.command : null };
+  render();
+}
+// Organize's box was asked to show a subject: they come to the front, and the search lists them,
+// so side by side is one click away.
+function showSubject(show, note) {
+  const box = $("#search");
+  box.value = show.about; query = show.about.trim().toLowerCase(); sSel = 0; sData = null;
+  sClaude = { q: query, about: show.about, results: show.results, note };
+  if (show.results.length) run("frontSubject", { handles: show.results.map(r => r.h), about: show.about });
+  render(); box.focus(); fetchSearch();
 }
 // Brings it forward with a green frame closing in on it on the real screen; the row flashes here.
 function frontFromSearch(h) {
@@ -1501,7 +1558,12 @@ function frontFromSearch(h) {
   run("frontWindow", { handle: h, pulse: true }, true);
 }
 $("#sres").addEventListener("mousedown", e => e.preventDefault());        // keeps the box open and focused
-$("#sres").addEventListener("click", e => { const r = e.target.closest("[data-sh]"); if (r) frontFromSearch(r.getAttribute("data-sh")); });
+$("#sres").addEventListener("click", e => {
+  const all = e.target.closest("[data-sall]"); if (all) { allFromSearch(all.getAttribute("data-sall")); return; }
+  if (e.target.closest("[data-sask]")) { askClaudeSearch(); return; }
+  if (e.target.closest("[data-sback]")) { sClaude = null; render(); return; }
+  const r = e.target.closest("[data-sh]"); if (r) frontFromSearch(r.getAttribute("data-sh"));
+});
 $("#search").addEventListener("input", e => {
   query = e.target.value.trim().toLowerCase(); sSel = 0;
   clearTimeout(sTimer); sTimer = setTimeout(fetchSearch, 120);
@@ -1517,6 +1579,8 @@ $("#search").addEventListener("keydown", e => {
     sSel = (sSel + (e.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length; renderSearch();
     const on = $("#sres .sr.on"); if (on) on.scrollIntoView({ block: "nearest" });
   }
+  if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); askClaudeSearch(); return; }
+  if (e.key === "Enter" && e.shiftKey) { e.preventDefault(); allFromSearch("front"); return; }
   if (e.key === "Enter" && rows[sSel]) { e.preventDefault(); frontFromSearch(rows[sSel].h); }
 });
 document.addEventListener("keydown", e => {

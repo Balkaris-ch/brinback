@@ -81,8 +81,8 @@ ARRANGE = {
   "4": [dict(id="grid", name="Grid 2 x 2", boxes=[[0,0,.5,.5],[.5,0,.5,.5],[0,.5,.5,.5],[.5,.5,.5,.5]]), dict(id="columns", name="Four columns", boxes=[[0,0,.25,1],[.25,0,.25,1],[.5,0,.25,1],[.75,0,.25,1]]),
         dict(id="halfThree", name="Half and three stacked", boxes=[[0,0,.5,1],[.5,0,.5,T],[.5,T,.5,T],[.5,TT,.5,T]])],
 }
-STATE = dict(monitors=M, arrange=ARRANGE, windows=W, groups=G, detected=D, detectedAll=D, claudeFound=True, version="1.7.2", platform="windows",
-             update=dict(version="1.7.2", working=False, error=None) if "--update" in sys.argv else None,   # shows the Update button
+STATE = dict(monitors=M, arrange=ARRANGE, windows=W, groups=G, detected=D, detectedAll=D, claudeFound=True, ask=True, version="1.7.3", platform="windows",
+             update=dict(version="1.7.3", working=False, error=None) if "--update" in sys.argv else None,   # shows the Update button
             
              settings=dict(autoRestore=True, startWithWindows=True, keepSnaps=False, hotkey="Ctrl+Alt+Shift+C", hotkeyProblem=None))
 
@@ -117,6 +117,12 @@ class H(http.server.BaseHTTPRequestHandler):
         if op == "setRules":
             RULES.clear(); RULES.update(body.get("rules") or {})
             return self.send(200, json.dumps(dict(ok=True)), "application/json")
+        if op == "findAsk" or (op == "organizeAsk" and (body.get("say") or "").lower().startswith("show")):
+            # Claude's pick of the sessions about a subject, made up
+            picks = [("Pitch outline", "the deck itself, market slide"), ("Market research", "market sizing for the pitch"), ("Interview notes", "customer quotes for the deck")]
+            res = [dict(h=w["h"], title=w["title"], why=why) for t, why in picks for w in W if w["title"] == t]
+            out = dict(about="the investor pitch", results=res, note="")
+            return self.send(200, json.dumps(out if op == "findAsk" else dict(show=out)), "application/json")
         if op == "organizeAsk":   # what Claude would make of the sentence, made up
             RULES.clear(); RULES.update(dict(said=body.get("say"), keep=True, extras=["Top right"], areas=[
                 dict(name="Website", screens=["Left", "Top left"], folders=[], words=["website", "design"], sessions=["Copy review", "Analytics"]),

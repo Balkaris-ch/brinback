@@ -86,6 +86,14 @@ other app's windows too.
   frame closes in on it on the screen it is on, so the eye finds it. Brinback reads what was typed and answered in each open session
   from the Claude app's own files on your computer, in the background, keeping it in memory only:
   no tool output, nothing written anywhere, nothing sent anywhere.
+- **Everything on a subject at once.** *Bring all to front* (or Shift+Enter) puts every result on
+  top where it is, the best match on top, each with the green frame. *Side by side* puts up to
+  four of them next to each other on the screen most of them are on - a view to work in, not a
+  group: *Keep snap groups* leaves it alone, and Deploy or Bring to front of a group puts its
+  windows back. *Ask Claude* (or Ctrl+Enter) picks the sessions by what they are about rather
+  than by the words, so a session on the checkout page turns up for "the shop" - or say it in
+  Organize sessions: "show me everything about the website". Claude is sent what you typed and one
+  line per open session, as below.
 - **Organize sessions.** Groups your open Claude sessions by what they are about - what was said
   in them, their names, their project folder - two to four to a group, and shows you the plan
   first. Every group fills its screen with nothing left empty: two side by side, three as the
