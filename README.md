@@ -2,6 +2,8 @@
 
 **Save window layouts. Bring them back.**
 
+By [Balkaris](https://www.balkaris.ch/) - [brinback.balkaris.ch](https://brinback.balkaris.ch)
+
 *Formerly Window Groups. Same app, new name - your groups and settings come along by themselves.*
 
 A small tray app for Windows - and a menu bar app for the Mac - for people who work across many

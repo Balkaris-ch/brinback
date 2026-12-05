@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Brinback &middot; your windows, back where they belong</title>
+<meta name="description" content="Brinback is a free Windows app by Balkaris. It saves where your windows are across all your screens, keeps the snap groups Windows forgets, groups Claude sessions by what they are about, and puts everything back.">
+<meta property="og:title" content="Brinback by Balkaris">
+<meta property="og:description" content="Your windows, back where they belong. Save layouts across every screen, keep Windows snap groups, undo anything. Free and open source.">
+<meta property="og:image" content="https://brinback.balkaris.ch/group.png">
+<meta property="og:url" content="https://brinback.balkaris.ch/">
+<meta name="theme-color" content="#0a0a0a">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 16 16%27%3E%3Crect width=%2716%27 height=%2716%27 fill=%27%230a0a0a%27/%3E%3Crect x=%272%27 y=%272%27 width=%275%27 height=%275%27 fill=%27%2325f716%27/%3E%3Crect x=%279%27 y=%272%27 width=%275%27 height=%275%27 fill=%27%23f4f3f0%27/%3E%3Crect x=%272%27 y=%279%27 width=%275%27 height=%275%27 fill=%27%23f4f3f0%27/%3E%3Crect x=%279%27 y=%279%27 width=%275%27 height=%275%27 fill=%27%23f4f3f0%27/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --ink: #0a0a0a; --ink-2: #0f0f10; --ink-3: #141517;
+    --line: #1f1f22; --line-2: #2a2a2e; --line-3: #3a3a3f;
+    --paper: #f4f3f0; --mute: #a09f9a; --mute-2: #6f6e6a;
+    --signal: #25f716; --signal-dim: rgba(37, 247, 22, .08);
+    --font: "Geist", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+    --mono: "Geist Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body { margin: 0; background: var(--ink); color: var(--paper); font: 400 16px/1.6 var(--font); -webkit-font-smoothing: antialiased; }
+  ::selection { background: var(--signal); color: var(--ink); }
+  a { color: inherit; }
+  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+  .cap { font: 500 11px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--mute-2); }
+
+  /* top */
+  header { position: sticky; top: 0; z-index: 5; background: rgba(10,10,10,.86); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+  header .wrap { display: flex; align-items: center; gap: 18px; height: 64px; }
+  .brand { display: flex; align-items: center; gap: 12px; text-decoration: none; }
+  .mark { display: grid; grid-template-columns: 8px 8px; gap: 3px; }
+  .mark i { width: 8px; height: 8px; background: var(--paper); display: block; }
+  .mark i:first-child { background: var(--signal); }
+  .word { font: 600 15px/1 var(--mono); letter-spacing: .22em; }
+  .by { font: 500 11px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--mute); text-decoration: none; border-left: 1px solid var(--line-3); padding-left: 14px; }
+  .by:hover { color: var(--paper); }
+  header nav { margin-left: auto; display: flex; gap: 22px; align-items: center; }
+  header nav a { font: 500 11px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--mute); text-decoration: none; }
+  header nav a:hover { color: var(--paper); }
+  .btn { display: inline-flex; align-items: center; gap: 10px; height: 48px; padding: 0 22px; border: 1px solid var(--line-3); color: var(--paper); text-decoration: none; font-weight: 500; transition: background .15s, color .15s, border-color .15s; }
+  .btn:hover { border-color: var(--paper); }
+  .btn.primary { background: var(--signal); border-color: var(--signal); color: var(--ink); }
+  .btn.primary:hover { background: var(--paper); border-color: var(--paper); }
+  header .btn { height: 34px; padding: 0 14px; font-size: 14px; }
+
+  /* hero */
+  .hero { padding: 96px 0 56px; }
+  .hero h1 { font-weight: 400; font-size: clamp(40px, 6.4vw, 76px); line-height: 1.02; letter-spacing: -.03em; margin: 22px 0 24px; max-width: 12ch; }
+  .hero h1 em { font-style: normal; color: var(--signal); }
+  .hero p.lead { font-size: 20px; color: var(--mute); max-width: 640px; margin: 0 0 36px; }
+  .ctas { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
+  .meta { margin-top: 18px; color: var(--mute-2); font: 400 13px/1.5 var(--mono); }
+  .shot { margin: 64px 0 0; border: 1px solid var(--line-2); background: var(--ink-2); box-shadow: 0 40px 120px rgba(37, 247, 22, .06); }
+  .shot img { display: block; width: 100%; height: auto; }
+
+  /* sections */
+  section { padding: 88px 0; border-top: 1px solid var(--line); }
+  h2 { font-weight: 400; font-size: clamp(28px, 3.6vw, 42px); letter-spacing: -.02em; line-height: 1.1; margin: 16px 0 18px; max-width: 22ch; }
+  .sub { color: var(--mute); max-width: 640px; margin: 0 0 48px; font-size: 18px; }
+  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; background: var(--line); border: 1px solid var(--line); }
+  .card { background: var(--ink); padding: 28px 26px 30px; }
+  .card .n { font: 500 11px/1 var(--mono); color: var(--signal); letter-spacing: .14em; }
+  .card h3 { font-weight: 500; font-size: 18px; margin: 16px 0 8px; }
+  .card p { color: var(--mute); margin: 0; font-size: 15px; }
+  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 56px; align-items: center; }
+  .two img { width: 100%; border: 1px solid var(--line-2); display: block; }
+  .list { list-style: none; padding: 0; margin: 0; }
+  .list li { padding: 14px 0; border-bottom: 1px solid var(--line); color: var(--mute); }
+  .list li b { color: var(--paper); font-weight: 500; display: block; margin-bottom: 2px; }
+  .steps { counter-reset: s; display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; }
+  .steps div { border-top: 1px solid var(--line-3); padding-top: 18px; color: var(--mute); }
+  .steps div::before { counter-increment: s; content: "0" counter(s); display: block; font: 500 11px/1 var(--mono); color: var(--signal); letter-spacing: .14em; margin-bottom: 14px; }
+  .steps b { color: var(--paper); font-weight: 500; display: block; margin-bottom: 4px; }
+  code { font: 13px var(--mono); background: var(--ink-3); border: 1px solid var(--line-2); padding: 2px 6px; }
+
+  .end { text-align: left; }
+  footer { border-top: 1px solid var(--line); padding: 36px 0 48px; color: var(--mute-2); font: 400 13px/1.6 var(--mono); }
+  footer .wrap { display: flex; flex-wrap: wrap; gap: 14px 28px; align-items: center; }
+  footer a { color: var(--mute); text-decoration: none; }
+  footer a:hover { color: var(--paper); }
+  footer .made { margin-right: auto; color: var(--mute); }
+
+  @media (max-width: 860px) {
+    .grid, .steps { grid-template-columns: 1fr; }
+    .two { grid-template-columns: 1fr; gap: 32px; }
+    header nav a.hide-s { display: none; }
+    .hero { padding: 64px 0 40px; }
+    section { padding: 64px 0; }
+  }
+  @media (max-width: 520px) {
+    .wrap { padding: 0 16px; }
+    .by { padding-left: 10px; font-size: 10px; letter-spacing: .1em; }
+    .word { letter-spacing: .16em; }
+    header .wrap { gap: 10px; }
+    header nav { gap: 14px; }
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="wrap">
+    <a class="brand" href="#top" aria-label="Brinback"><span class="mark"><i></i><i></i><i></i><i></i></span><span class="word">BRINBACK</span></a>
+    <a class="by" href="https://www.balkaris.ch/">by Balkaris</a>
+    <nav>
+      <a class="hide-s" href="#what">What it does</a>
+      <a class="hide-s" href="#privacy">Privacy</a>
+      <a class="hide-s" href="https://github.com/Balkaris-ch/brinback">GitHub</a>
+      <a class="btn primary" href="https://github.com/Balkaris-ch/brinback/releases/latest/download/Brinback.exe">Download</a>
+    </nav>
+  </div>
+</header>
+
+<main id="top">
+  <div class="wrap hero">
+    <div class="cap">Free for Windows &middot; by Balkaris</div>
+    <h1>Your windows, <em>back</em> where they belong.</h1>
+    <p class="lead">Brinback remembers where every window sits across all your screens, keeps the snap groups Windows forgets, and puts everything back after a restart, a driver update or a bad click. Built for people who work with many windows at once, and especially many Claude sessions.</p>
+    <div class="ctas">
+      <a class="btn primary" href="https://github.com/Balkaris-ch/brinback/releases/latest/download/Brinback.exe">Download for Windows</a>
+      <a class="btn" href="https://github.com/Balkaris-ch/brinback">Source on GitHub</a>
+    </div>
+    <div class="meta"><span id="ver">Latest release</span> &middot; Windows 10 and 11 &middot; one file, no installer &middot; MIT licence</div>
+    <div class="shot"><img src="group.png" alt="Brinback showing a saved group of four windows on the main screen, three open and snapped, one not open" width="1380" height="900"></div>
+  </div>
+
+  <section id="what">
+    <div class="wrap">
+      <div class="cap">What it does</div>
+      <h2>Every screen, every window, every snap group.</h2>
+      <p class="sub">Arrange your windows once. Brinback saves them as groups and returns them where they were, as real Windows snap groups.</p>
+      <div class="grid">
+        <div class="card"><div class="n">01</div><h3>Saves layouts on every screen</h3><p>It finds the layouts already on your screens, several per screen. Save any set of windows as a group with one click.</p></div>
+        <div class="card"><div class="n">02</div><h3>Real snap groups</h3><p>Deploy brings a group back as a true Windows snap group, the kind the taskbar knows, not just windows placed side by side.</p></div>
+        <div class="card"><div class="n">03</div><h3>Keeps what Windows forgets</h3><p>Windows drops every snap group when it restarts. Brinback keeps them and puts each window back the moment it opens again.</p></div>
+        <div class="card"><div class="n">04</div><h3>Undo anything</h3><p>Every step it takes is in a history. Put back any of them, or press Ctrl+Z. Save a whole desk as a named layout and return to it any time.</p></div>
+        <div class="card"><div class="n">05</div><h3>Finds sessions by topic</h3><p>Search by what was said in a Claude session, not only its name. Bring everything on a subject to the front, or four side by side.</p></div>
+        <div class="card"><div class="n">06</div><h3>Organizes for you</h3><p>Say it in your own words: &ldquo;client work on the left screens, the website on Main.&rdquo; Claude reads what each session is about and lays them out.</p></div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="wrap two">
+      <div>
+        <div class="cap">The map</div>
+        <h2>See every screen at once, to scale.</h2>
+        <ul class="list">
+          <li><b>What is grouped, what is not</b>Every saved group has its own layer. Windows that belong to nothing are drawn dashed.</li>
+          <li><b>All Claude to front</b>One click, or Ctrl+Alt+Shift+C from anywhere, brings every Claude window back up.</li>
+          <li><b>Stack all on main</b>A fresh start when your screens changed under you, after a new graphics driver or a different dock.</li>
+          <li><b>Auto-restore</b>A window that belongs to a group is put in its place when it opens, once. Moving it afterwards is never fought.</li>
+        </ul>
+      </div>
+      <img src="detected.png" alt="Brinback's map of six screens, with the layouts found on each and which windows are grouped" width="1380" height="900" loading="lazy">
+    </div>
+  </section>
+
+  <section id="privacy">
+    <div class="wrap">
+      <div class="cap">Privacy</div>
+      <h2>Everything stays on your computer.</h2>
+      <p class="sub">No account, no telemetry, no key to paste. Brinback reads window titles and positions and saves your groups in your own AppData folder. The parts that ask Claude run through the Claude Code program already on your computer, with your own Claude sign-in, and send only short excerpts of your sessions.</p>
+      <div class="steps">
+        <div><b>Download one file</b><code>Brinback.exe</code>, under 400 KB. No installer, nothing else to set up.</div>
+        <div><b>Run it</b>It sits in the tray and starts with Windows. Open it from the tray or the Start menu.</div>
+        <div><b>It updates itself</b>When a new release is out, one click downloads it, checks it and restarts. Your groups stay as they are.</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="end">
+    <div class="wrap">
+      <div class="cap">Free and open source</div>
+      <h2>Made by Balkaris, for anyone who keeps too many windows open.</h2>
+      <p class="sub">Brinback is free, MIT licensed, and its code is public. Found a bug or have an idea? Open an issue on GitHub.</p>
+      <div class="ctas">
+        <a class="btn primary" href="https://github.com/Balkaris-ch/brinback/releases/latest/download/Brinback.exe">Download for Windows</a>
+        <a class="btn" href="https://github.com/Balkaris-ch/brinback/issues">Report an issue</a>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer>
+  <div class="wrap">
+    <span class="made">Brinback is made by <a href="https://www.balkaris.ch/">Balkaris</a>.</span>
+    <a href="https://github.com/Balkaris-ch/brinback">GitHub</a>
+    <a href="https://github.com/Balkaris-ch/brinback/releases">Releases</a>
+    <a href="https://github.com/Balkaris-ch/brinback/blob/master/LICENSE">MIT licence</a>
+  </div>
+</footer>
+
+<script>
+  // The version of the latest release, from GitHub's public API. Without it the line just says "Latest release".
+  fetch("https://api.github.com/repos/Balkaris-ch/brinback/releases/latest")
+    .then(r => r.ok ? r.json() : null)
+    .then(j => { if (j && j.tag_name) document.getElementById("ver").textContent = "Version " + j.tag_name.replace(/^v/, ""); })
+    .catch(() => {});
+</script>
+</body>
+</html>
