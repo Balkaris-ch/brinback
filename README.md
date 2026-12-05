@@ -130,8 +130,8 @@ other app's windows too.
   sessions, the short excerpts described under Organize - through Claude Code and your own sign-in.
 - **See which sessions are working.** A session where Claude is in the middle of a turn gets a
   pulsing dot - on the map, in the list, and on its group's tab and row. The *Working* filter shows
-  those sessions together with the rest of their group, so you can deploy or bring up the group as
-  one. It is read from the end of each session's conversation on your computer.
+  those sessions together with the rest of their group, and brings them to the front on your screens,
+  each working session with its whole group (nothing moves; *Bring working to front* does it again). It is read from the end of each session's conversation on your computer.
 - **Move things on the map.** Drag a group's tab onto another screen and its windows go to the
   same places there, snapped as before; the group keeps them there. With a group open, drag its
   windows. Drag any window to move it - it lands exactly where you drop it; drag one of several

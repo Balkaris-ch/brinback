@@ -1297,6 +1297,7 @@ function renderDetail() {
         '<button class="btn" id="frontPicked"' + (n ? "" : " disabled") + ' title="Bring them on top of everything, ready to use">Bring to front</button>' +
         '<button class="btn" id="showPicked"' + (n ? "" : " disabled") + ' title="Bring them to the front and outline them on your screens for a moment">Show on screen</button>' +
         (n ? '<button class="btn ghost" id="clearPicked">Clear</button>' : '') +
+        (!n && filter === "working" ? '<button class="btn primary" id="frontWorking" title="Every session Claude is working in, each with the rest of its group, on top of everything - nothing moves">Bring working to front</button>' : '') +
         (!n && S.platform !== "mac" ? '<button class="btn" id="frontClaude" title="Every Claude window on top, minimized ones restored - also in the tray menu">All Claude to front</button>' + hotkeyChip() +
           '<button class="btn" id="minClaude" title="Every Claude window minimized - also in the tray menu. All Claude to front brings them back.">Minimize all Claude</button>' +
           '<button class="btn" id="gatherAll" title="Every Claude window and every window of a saved group: small, stacked in one spot on the main screen, out of its snap group - a fresh start to arrange them again">Stack all on main</button>' +
@@ -1451,8 +1452,34 @@ $("#deleteSel").addEventListener("click", async () => {
 
 $("#filter").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
-  filter = b.dataset.f; localStorage.setItem("wg.filter", filter); render();
+  setFilter(b.dataset.f);
 });
+
+// Choosing Working also brings those sessions to the front on your screens - each one together
+// with the rest of its group, a group at a time, so a group comes up whole. Nothing moves; it
+// only changes what is on top. (Bring working to front, under the map, does it again.)
+function setFilter(f) {
+  const was = filter;
+  filter = f; localStorage.setItem("wg.filter", filter); render();
+  if (f === "working" && was !== "working") bringWorking(true);
+}
+function workingRanked() {
+  const mem = membership(), snaps = snapGroups(), seen = new Set(), out = [];
+  const add = w => { if (w && !seen.has(w.h)) { seen.add(w.h); out.push(w.h); } };
+  // The working session first, then the rest of its group - group by group.
+  for (const w of winsInScope().filter(x => x.working)) {
+    add(w);
+    for (const g of (mem.get(w.h) || [])) for (const sl of g.slots) if (sl.open) add(winByH(sl.h));
+  }
+  return out;
+}
+function bringWorking(quiet) {
+  const hs = workingRanked();
+  if (!hs.length) { if (!quiet) toast("Claude is not working in any open session right now."); return; }
+  const n = winsInScope().filter(x => x.working).length;
+  run("frontSubject", { handles: hs }, true)
+    .then(() => toast(plural(n, "working session") + (hs.length > n ? " and the rest of " + (n === 1 ? "its group" : "their groups") : "") + " in front - " + plural(hs.length, "window") + "."), () => {});
+}
 $("#zoom").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
   zoomAll = b.dataset.z === "all"; localStorage.setItem("wg.zoomAll", zoomAll ? "1" : "0"); render();
@@ -2187,7 +2214,8 @@ $("#detail").addEventListener("click", async e => {
 
   if (id === "clearPicked") { picked.clear(); render(); }
   const fl = e.target.closest("[data-filter]");
-  if (fl) { filter = fl.getAttribute("data-filter"); localStorage.setItem("wg.filter", filter); render(); return; }
+  if (fl) { setFilter(fl.getAttribute("data-filter")); return; }
+  if (id === "frontWorking") { bringWorking(false); return; }
   const fr = e.target.closest("[data-front]");
   if (fr) { run("frontWindow", { handle: fr.getAttribute("data-front") }); return; }
   const wp = e.target.closest("[data-wpick]");
