@@ -158,6 +158,13 @@
   .tile.pick, .tile[data-dpick], .tile.on[data-slot] { cursor: grab; }
   /* pointing at a saved group: where it puts its windows */
   .mon.pving .tile, .mon.pving svg.layers { opacity: .12; }
+  /* working: Claude is in the middle of a turn in that session */
+  @keyframes wpulse { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+  .wdot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--signal); margin-right: 6px; vertical-align: 1px; flex: 0 0 auto; animation: wpulse 1.4s ease-in-out infinite; }
+  .chip .wdot { width: 6px; height: 6px; margin-right: 0; }
+  .chip.on .wdot { background: var(--ink); }
+  .tile.busy { border-color: rgba(37,247,22,.6); }
+  .tile .s b.wk { color: var(--signal); font-weight: 500; animation: wpulse 1.4s ease-in-out infinite; }
   .mh .mn[data-zm] { cursor: zoom-in; }
   .mh .mn[data-zm]:hover b { color: var(--signal); }
   .mh.wrap .mn[data-zm] { cursor: zoom-out; }
@@ -473,7 +480,7 @@
         <span class="legend cap"><span class="lg g" id="lgG"></span><span class="lg" id="lgU"></span></span>
         <div class="spacer"></div>
         <div class="swrap"><input class="search" id="search" placeholder="Search name or topic  ( / )" autocomplete="off" spellcheck="false"><div class="sres" id="sres"></div></div>
-        <div class="seg" id="filter" title="Which windows to show"><button data-f="all">All</button><button data-f="grouped">Grouped</button><button data-f="loose">Not grouped</button></div>
+        <div class="seg" id="filter" title="Which windows to show"><button data-f="all">All</button><button data-f="grouped">Grouped</button><button data-f="loose">Not grouped</button><button data-f="working" title="Sessions Claude is working in right now, each with the rest of its group">Working</button></div>
         <div class="seg" id="scope"><button data-s="claude">Claude</button><button data-s="all">All apps</button></div>
         <div class="seg" id="zoom" title="With a group or layout selected: show only its screens, larger"><button data-z="fit">Zoom</button><button data-z="all">All screens</button></div>
       </div>
@@ -710,7 +717,7 @@ function renderGroups() {
       const sel = view.kind === "group" && view.id === g.id;
       return '<div class="row' + (sel ? " sel" : "") + '" data-id="' + esc(g.id) + '">' +
         '<div class="tick' + (ticked.has(g.id) ? " on" : "") + '" data-tick="' + esc(g.id) + '"></div>' +
-        '<div style="min-width:0"><div class="name">' + esc(g.name) + '</div>' +
+        '<div style="min-width:0"><div class="name">' + (workingGroups().has(g.id) ? '<span class="wdot" title="Claude is working in a session of this group"></span>' : '') + esc(g.name) + '</div>' +
         '<div class="meta"><b>' + o + '</b>/' + n + ' open &middot; ' + esc([...new Set(g.slots.map(s => monName(s.mon)))].join(" + ")) + (g.auto ? ' &middot; auto' : '') + '</div></div>' +
         miniLayout(g, cls) + '</div>';
     }).join(""));
@@ -921,7 +928,16 @@ function slotVis(sl) {
 }
 const isMac = () => !!S && S.platform === "mac";
 const matches = w => !query || (w.title || "").toLowerCase().includes(query) || topicHits().has(w.h);
-const passes = (w, st) => (filter === "all" || (filter === "grouped") === (st.k !== "u")) && matches(w);
+// Working: Claude is in the middle of a turn in that session (the app reads it from the end of the
+// session's conversation). The Working filter shows a working session together with its group -
+// the whole group, so you see where it belongs and can deploy or bring it up as one.
+let wgFor = null, wgSet = new Set();
+function workingGroups() {
+  if (wgFor !== S) { wgFor = S; wgSet = new Set(S.groups.filter(g => g.slots.some(s => s.open && (winByH(s.h) || {}).working)).map(g => g.id)); }
+  return wgSet;
+}
+const inWorkingGroup = (w, st) => st.k === "g" && st.groups.some(g => workingGroups().has(g.id));
+const passes = (w, st) => (filter === "all" ? true : filter === "working" ? (w.working || inWorkingGroup(w, st)) : (filter === "grouped") === (st.k !== "u")) && matches(w);
 
 // The screens the current selection is on.
 function focusMons() {
@@ -1015,8 +1031,9 @@ function renderStage() {
       const tip = L.name + " - " + plural(L.n, "window") + " here" + (L.away ? " (" + L.away + " not in place now)" : "") +
         (L.behind && !L.away ? ", behind other windows" : L.z === frontZ && layers.length > 1 ? ", in front" : "") + (L.unsaved ? " - made in Windows, not saved" : "") +
         ". Drag it onto another screen to move it there.";
-      return '<span class="chip' + (on ? " on" : "") + (L.unsaved ? " snap" : "") + (L.behind ? " back" : "") + '" ' + attr + ' title="' + esc(tip) + '">' +
-        '<span class="cn">' + esc(L.name) + '</span><i>' + L.n + '</i></span>';
+      const busy = L.t === "g" && workingGroups().has(L.id);
+      return '<span class="chip' + (on ? " on" : "") + (L.unsaved ? " snap" : "") + (L.behind ? " back" : "") + '" ' + attr + ' title="' + esc(tip + (busy ? " Claude is working in one of its sessions." : "")) + '">' +
+        (busy ? '<span class="wdot"></span>' : '') + '<span class="cn">' + esc(L.name) + '</span><i>' + L.n + '</i></span>';
     }).join("");
     html += '<div class="mh' + (dim ? " dim" : "") + (alone ? " wrap" : "") + '" data-mon="' + m.i + '" style="left:' + cd.left.toFixed(1) + 'px;top:' + (cd.top - g.head).toFixed(1) + 'px;width:' + cd.w.toFixed(1) + 'px;height:' + g.head + 'px">' +
       '<span class="mn" data-zm="' + m.i + '" title="' + esc(m.name + " - " + m.w + " x " + m.h + (alone ? " - click to see every screen again" : " - click to see this screen alone, with every group's full name")) + '"><b>' + esc(m.name) + '</b>' + (!layers.length && cd.w > 250 ? ' ' + m.w + '&times;' + m.h : '') + '</span>' +
@@ -1063,9 +1080,10 @@ function renderStage() {
       for (const w of order) {
         const st = statusOf(w, mem, snaps), on = picked.has(w.h);
         const out = !on && !passes(w, st);
-        const sub = on ? "picked" : st.k === "g" ? names(w.h) : st.k === "s" ? "snap group &middot; not saved" : (w.max ? "maximized &middot; not grouped" : "not grouped");
+        const sub = (w.working ? '<b class="wk">working</b> &middot; ' : '') +
+          (on ? "picked" : st.k === "g" ? names(w.h) : st.k === "s" ? "snap group &middot; not saved" : (w.max ? "maximized &middot; not grouped" : "not grouped"));
         const r = inCard(cd, s, w.vx, w.vy, w.vw, w.vh); if (!r) continue;
-        tiles += tileHtml("pick" + (on ? " on" : "") + (litWin.has(w.h) ? " hl" : "") + (st.k === "u" ? " loose" : "") + (st.k === "s" ? " snapm" : "") +
+        tiles += tileHtml("pick" + (on ? " on" : "") + (w.working ? " busy" : "") + (litWin.has(w.h) ? " hl" : "") + (st.k === "u" ? " loose" : "") + (st.k === "s" ? " snapm" : "") +
                           (out ? " out" : "") + (query && matches(w) ? " match" : ""), r, w.title, sub, 'data-pick="' + w.h + '"' + memAttrs(w.h, mem, snaps), null, st.k === "u" ? "u" : "g");
       }
     } else if (view.kind === "detected") {
@@ -1222,7 +1240,8 @@ function renderDetail() {
     setHTML(el,
       '<div class="dhead"><div><div class="dtitle">' + (n ? plural(n, "window") + " picked" : "Everything on screen") + '</div>' +
       '<div class="dmeta meta">' + fl("all", plural(all.length, "window")) + ' &middot; ' + fl("grouped", '<b>' + nGrouped + '</b> grouped') + ' &middot; ' +
-        fl("loose", '<b>' + (all.length - nGrouped) + '</b> not grouped') + ' &middot; ' + plural(S.monitors.length, "screen") + '</div></div>' +
+        fl("loose", '<b>' + (all.length - nGrouped) + '</b> not grouped') + ' &middot; ' +
+        fl("working", '<b>' + all.filter(w => w.working).length + '</b> working') + ' &middot; ' + plural(S.monitors.length, "screen") + '</div></div>' +
       '<div class="actions">' +
         (n ? '<input id="newName" class="btn" style="width:200px;cursor:text" placeholder="Name a new group" autocomplete="off">' : '') +
         '<button class="btn primary" id="savePicked"' + (n ? "" : " disabled") + '>Save as group</button>' +
@@ -1243,12 +1262,12 @@ function renderDetail() {
                        : '<span class="st u">not grouped</span>';
             return '<div class="wrow' + (on ? " on" : "") + '" data-wpick="' + w.h + '">' +
               '<span class="tick' + (on ? " on" : "") + '"></span>' +
-              '<span class="name">' + esc(w.title) + (w.min ? ' <i>minimized</i>' : '') +
+              '<span class="name">' + (w.working ? '<span class="wdot" title="Claude is working in this session"></span>' : '') + esc(w.title) + (w.min ? ' <i>minimized</i>' : '') +
                 (w.active ? '<i class="age' + (isOld(w.active) ? ' old' : '') + '">' + esc(ago(w.active)) + '</i>' : '') + '</span>' +
               '<span class="meta">' + esc(monName(w.mon)) + '</span>' + said +
               '<button class="x fr" data-front="' + w.h + '" title="Bring to front">' + ICON_FRONT + '</button></div>';
           }).join("") + '</div>'
-        : '<p class="hint" style="margin-top:16px">' + (query ? 'No window matches <b>' + esc(query) + '</b>.' : filter === "loose" ? 'Every window is in a group.' : 'Nothing here.') + '</p>') +
+        : '<p class="hint" style="margin-top:16px">' + (query ? 'No window matches <b>' + esc(query) + '</b>.' : filter === "loose" ? 'Every window is in a group.' : filter === "working" ? 'Claude is not working in any open session right now.' : 'Nothing here.') + '</p>') +
       '<p class="hint" style="margin-top:14px">Tick windows here, click them on the map or drag a box around them there (Ctrl or Shift adds to what is picked) - across any screens - then arrange them, save them as a group or add them to one. ' +
         '<b>On screen now</b> lists the layout on every screen' + (isMac() ? '' : ' by itself, several per screen if that is how they are') + '.</p>');
     return;

@@ -52,7 +52,7 @@ namespace Brinback
     // compares it with the tag of the latest release.
     static class AppInfo
     {
-        public const string Version = "1.7.6";
+        public const string Version = "1.7.7";
         public const string Repo = "Balkaris-ch/brinback";
     }
 
@@ -996,6 +996,62 @@ namespace Brinback
                 lock (gate) { Doc d; if (docs.TryGetValue(x.Value, out d) && d.Active > 0) res[x.Key.Handle] = d.Active; }
             }
             return res;
+        }
+
+        // Which open sessions are working right now - Claude is in the middle of a turn. The Claude
+        // app's session record does not say; the conversation does. While a turn runs, Claude's last
+        // message ends in a tool call (or is still being written) and the file keeps growing; a turn
+        // that is over ends with Claude's answer ("end_turn"), and one you stopped with an
+        // "[Request interrupted" line. Only the end of the newest conversation file is read, and only
+        // again once that file has changed. Nothing written for 30 minutes is not working.
+        static readonly Dictionary<string, KeyValuePair<DateTime, bool>> busy = new Dictionary<string, KeyValuePair<DateTime, bool>>();
+        static readonly Regex StopRx = new Regex("\"stop_reason\":(null|\"([a-z_]+)\")", RegexOptions.Compiled);
+
+        public static HashSet<long> Working(List<Win> open)
+        {
+            var res = new HashSet<long>();
+            foreach (var x in OpenSessions(open))
+            {
+                if (x.Value == null) continue;
+                List<string> paths;
+                lock (gate) { Doc d; if (!docs.TryGetValue(x.Value, out d)) continue; paths = d.Done.Keys.ToList(); }
+                string p = null; DateTime at = DateTime.MinValue;
+                foreach (var q in paths) { try { var t = File.GetLastWriteTimeUtc(q); if (t > at) { at = t; p = q; } } catch { } }
+                if (p == null || (DateTime.UtcNow - at).TotalMinutes > 30) continue;
+                KeyValuePair<DateTime, bool> c; bool w;
+                lock (busy) { if (busy.TryGetValue(p, out c) && c.Key == at) { if (c.Value) res.Add(x.Key.Handle); continue; } }
+                w = MidTurn(p);
+                lock (busy) busy[p] = new KeyValuePair<DateTime, bool>(at, w);
+                if (w) res.Add(x.Key.Handle);
+            }
+            return res;
+        }
+
+        static bool MidTurn(string path)
+        {
+            try
+            {
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    long n = Math.Min(fs.Length, 512 * 1024);
+                    fs.Seek(-n, SeekOrigin.End);
+                    var buf = new byte[n]; int got = 0;
+                    while (got < n) { int r = fs.Read(buf, got, (int)(n - got)); if (r <= 0) break; got += r; }
+                    var lines = Encoding.UTF8.GetString(buf, 0, got).Split('\n');
+                    for (int i = lines.Length - 1; i >= 0; i--)
+                    {
+                        string l = lines[i];
+                        if (l.IndexOf("\"type\":\"user\"", StringComparison.Ordinal) >= 0 && l.IndexOf("[Request interrupted", StringComparison.Ordinal) >= 0) return false;
+                        if (l.IndexOf("\"type\":\"assistant\"", StringComparison.Ordinal) < 0) continue;
+                        var m = StopRx.Match(l);
+                        if (!m.Success || m.Groups[1].Value == "null") return true;           // still being written
+                        string s = m.Groups[2].Value;
+                        return s == "tool_use" || s == "pause_turn";
+                    }
+                }
+            }
+            catch { }
+            return false;
         }
 
         // Open Claude windows, each with the session it shows (by its title), or null.
@@ -4180,6 +4236,8 @@ namespace Brinback
             var wins = Desk.List(mons);
             var titles = Claude.Titles();
             var active = Topics.Active(wins);
+            HashSet<long> working;
+            try { working = Topics.Working(wins); } catch (Exception e) { working = new HashSet<long>(); Log.Write("working: " + e.Message); }
             var res = O();
 
             res["monitors"] = mons.Select(m => (object)new Dictionary<string, object> {
@@ -4190,7 +4248,7 @@ namespace Brinback
                 { "x", w.X }, { "y", w.Y }, { "w", w.W }, { "h2", w.H },
                 { "vx", w.VX }, { "vy", w.VY }, { "vw", w.VW }, { "vh", w.VH },
                 { "min", w.Min }, { "max", w.Max }, { "z", w.Z }, { "mon", w.Mon }, { "snapped", w.Snapped },
-                { "active", active.ContainsKey(w.Handle) ? (object)active[w.Handle] : null } }).ToList();
+                { "active", active.ContainsKey(w.Handle) ? (object)active[w.Handle] : null }, { "working", working.Contains(w.Handle) } }).ToList();
 
             var groups = new List<object>();
             var savedSets = new List<KeyValuePair<string, HashSet<long>>>();

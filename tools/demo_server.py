@@ -48,6 +48,8 @@ tall = [win("Daily log", 5, 0, 0, 1, .5, 16, snapped=False), win("Scratchpad", 5
 # When each made-up session was last used: a few hours apart, the last ones weeks ago.
 for k, w in enumerate(W):
     if w["claude"]: w["active"] = int((time.time() - k * k * 2400) * 1000)
+# Claude is in the middle of a turn in these (the Working filter).
+for w in W: w["working"] = w["title"] in ("Interview notes", "Billing", "Onboarding docs")
 
 def slots(ws, missing=(), shape=Q, mon=None, layout=True):
     out = []
@@ -81,7 +83,7 @@ ARRANGE = {
   "4": [dict(id="grid", name="Grid 2 x 2", boxes=[[0,0,.5,.5],[.5,0,.5,.5],[0,.5,.5,.5],[.5,.5,.5,.5]]), dict(id="columns", name="Four columns", boxes=[[0,0,.25,1],[.25,0,.25,1],[.5,0,.25,1],[.75,0,.25,1]]),
         dict(id="halfThree", name="Half and three stacked", boxes=[[0,0,.5,1],[.5,0,.5,T],[.5,T,.5,T],[.5,TT,.5,T]])],
 }
-STATE = dict(monitors=M, arrange=ARRANGE, windows=W, groups=G, detected=D, detectedAll=D, claudeFound=True, ask=True, undo="Organize sessions", version="1.7.6", platform="windows",
+STATE = dict(monitors=M, arrange=ARRANGE, windows=W, groups=G, detected=D, detectedAll=D, claudeFound=True, ask=True, undo="Organize sessions", version="1.7.7", platform="windows",
              update=dict(version="1.7.3", working=False, error=None) if "--update" in sys.argv else None,   # shows the Update button
             
              settings=dict(autoRestore=True, startWithWindows=True, keepSnaps=False, hotkey="Ctrl+Alt+Shift+C", hotkeyProblem=None))
