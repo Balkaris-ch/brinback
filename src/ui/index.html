@@ -362,6 +362,18 @@
   .orgg svg { width: 64px; height: auto; }
   .orgg.ex { border-style: dashed; }
   .orgask { display: flex; gap: 10px; align-items: stretch; margin-top: 14px; }
+  header .hb { height: 28px; padding: 0 10px; }
+  header .hb:disabled { opacity: .35; cursor: default; }
+  .modal.hist { width: min(720px, 94vw); }
+  .hist .hsec { margin: 22px 0 0; padding-top: 14px; border-top: 1px solid var(--line); }
+  .hist .lin { flex: 1; min-width: 0; background: var(--ink); color: var(--paper); border: 1px solid var(--line-3); padding: 0 12px; font: inherit; font-size: 13px; height: 34px; }
+  .hist .lin:focus { outline: none; border-color: var(--signal); }
+  .hrow { display: flex; align-items: center; gap: 10px; padding: 9px 0; border-bottom: 1px solid var(--line); }
+  .hrow .hwhat { flex: 1; min-width: 0; }
+  .hrow b { display: block; font-weight: 500; color: var(--paper); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .hrow i { font-style: normal; color: var(--mute-2); font-size: 12px; }
+  .hrow.off b { color: var(--mute); }
+  #stepList { max-height: 42vh; overflow: auto; }
   .orgask textarea { flex: 1; resize: vertical; min-height: 54px; background: var(--ink); color: var(--paper); border: 1px solid var(--line-3); padding: 10px 12px; font: inherit; font-size: 13px; line-height: 1.4; }
   .orgask textarea:focus { outline: none; border-color: var(--signal); }
   .orgnote { color: var(--mute-2); font-size: 12px; line-height: 1.45; margin: 8px 0 4px; }
@@ -409,6 +421,8 @@
     <div class="brand"><div class="mark"><i></i><i></i><i></i><i></i></div><div class="wordmark">BRINBACK</div></div>
     <button class="update" id="update"></button>
     <div class="spacer"></div>
+    <button class="btn ghost hb" id="undoBtn" disabled>Undo</button>
+    <button class="btn ghost hb" id="histBtn" title="Every step Brinback took with your windows and groups - each one can be put back. And layouts you save by name.">History</button>
     <div class="live"><span class="pulse" id="pulse"></span><span class="cap" id="liveLabel">Live</span></div>
     <div class="switch" id="swAuto" title="When a window that belongs to a group opens, put it in its place"><span class="track"></span><span class="cap">Auto-restore</span></div>
     <div class="switch" id="swSnap" title="Windows forgets snap groups when it restarts. Keep them as groups, so they come back."><span class="track"></span><span class="cap">Keep snap groups</span></div>
@@ -623,6 +637,9 @@ function render() {
                        : "Downloads Brinback " + up.version + " from GitHub, checks it, and restarts. Your groups stay as they are.";
     if (up.error && up.error !== shownUpdateError) { shownUpdateError = up.error; toast("Update did not go through: " + up.error, true); }
   }
+  const ud = $("#undoBtn");
+  ud.disabled = !S.undo;
+  ud.title = S.undo ? "Put back: " + S.undo + "  (Ctrl+Z)" : "Nothing to undo";
   $("#swAuto").classList.toggle("on", S.settings.autoRestore);
   $("#swStart").classList.toggle("on", S.settings.startWithWindows);
   $("#swStartLabel").textContent = isMac() ? "Open at login" : "Start with Windows";
@@ -1306,7 +1323,7 @@ function openOrganize() {
     askEl.innerHTML = found
       ? '<div class="orgask"><textarea id="orgSay" rows="2" placeholder="Tell it how, in your own words - which sessions belong together and which screens they get. For example: client work on the two left screens, the website on Main, everything else packed on Top right, nothing on the small screen. Or just: show me everything about the website."></textarea>' +
         '<button class="btn" data-a="ask">Set it up</button></div>' +
-        '<div class="orgnote" id="orgAskNote">Claude turns your sentence into the areas below, through Claude Code on this computer and your own Claude sign-in. It is sent your sentence and one line per open session (name, project, what it did last) - not the conversations.</div>'
+        '<div class="orgnote" id="orgAskNote">Claude turns your sentence into the areas below, through Claude Code on this computer and your own Claude sign-in. For each open session it is sent its name, project, the first thing you asked in it and the last few, and the start of the last answer - short excerpts, not the conversations. History puts back anything Organize does.</div>'
       : '<div class="orgnote">To set this up by saying it in words, Claude Code has to be on this computer. The areas below work without it.</div>';
     if (found && rules.said) v.querySelector("#orgSay").value = rules.said;
   }
@@ -1607,6 +1624,84 @@ $("#swAuto").addEventListener("click", () => run("setting", { key: "autoRestore"
 $("#swStart").addEventListener("click", () => run("setting", { key: "startWithWindows", value: !S.settings.startWithWindows }));
 $("#grantAccess").addEventListener("click", () => run("openAccessibility"));
 $("#update").addEventListener("click", () => { shownUpdateError = null; run("selfUpdate").catch(() => {}); });
+$("#undoBtn").addEventListener("click", doUndo);
+$("#histBtn").addEventListener("click", openHistory);
+document.addEventListener("keydown", e => {
+  if (!(e.ctrlKey || e.metaKey) || e.shiftKey || e.altKey || e.key.toLowerCase() !== "z") return;
+  if (document.querySelector(".veil") || /INPUT|SELECT|TEXTAREA/.test((document.activeElement || {}).tagName || "")) return;
+  e.preventDefault(); doUndo();
+});
+
+// ------------------------------------------------------------------ history and layouts
+// Undo puts back the latest step Brinback took. History lists every step - each can be put
+// back - and the layouts saved by name.
+async function doUndo() {
+  if (!S || !S.undo) { toast("Nothing to undo."); return; }
+  const b = $("#undoBtn"); b.disabled = true;
+  try { const j = await act("undo"); toast(j.message); } catch (e) { toast(e.message, true); }
+  load();
+}
+
+function openHistory() {
+  const v = document.createElement("div");
+  v.className = "veil";
+  v.innerHTML = '<div class="modal org hist"><div class="dtitle" style="font-size:22px">History and layouts</div>' +
+    '<div class="hsec"><span class="cap">Saved layouts</span></div>' +
+    '<div class="orgask"><input id="layName" class="lin" placeholder="Name it, for example: Normal day" autocomplete="off" spellcheck="false">' +
+    '<button class="btn primary" data-a="save">Save where everything is now</button></div>' +
+    '<div class="orgnote">Notes where every window is right now. Put back returns them there, any time - also after a restart, for the windows that are open then.</div>' +
+    '<div id="layList"></div>' +
+    '<div class="hsec"><span class="cap">What Brinback did</span></div>' +
+    '<div class="orgnote">Every step that moved windows or changed your groups, newest first. Put back returns the windows it moved, and your groups as they were just before it. Putting back is a step too, so it can be put back in turn.</div>' +
+    '<div id="stepList"><p>Loading &hellip;</p></div>' +
+    '<div class="row2"><button class="btn ghost" data-a="close">Close</button></div></div>';
+  document.body.appendChild(v);
+  let closed = false, working = false;
+  const close = () => { closed = true; v.remove(); load(); };
+  async function refresh() {
+    let j;
+    try { j = await act("history"); } catch (e) { if (!closed) v.querySelector("#stepList").innerHTML = '<p>' + esc(e.message) + '</p>'; return; }
+    if (closed) return;
+    const lays = j.layouts || [], steps = j.steps || [];
+    v.querySelector("#layList").innerHTML = lays.length ? lays.map(l =>
+      '<div class="hrow"><div class="hwhat"><b>' + esc(l.name) + '</b><i>' + esc(l.saved) + ' &middot; ' + plural(l.windows, "window") + (l.claude ? ', ' + l.claude + ' of them Claude' : '') + '</i></div>' +
+      '<button class="btn" data-put="' + esc(l.id) + '">Put back</button><button class="btn ghost danger" data-del="' + esc(l.id) + '" data-name="' + esc(l.name) + '">Delete</button></div>').join("")
+      : '<div class="orgnote">None saved yet.</div>';
+    v.querySelector("#stepList").innerHTML = steps.length ? steps.map(s => {
+      const parts = [s.moved ? plural(s.moved, "window") + " moved" : "", s.groups ? "groups changed" : ""].filter(Boolean).join(", ");
+      return '<div class="hrow' + (s.undone ? ' off' : '') + '"><div class="hwhat"><b>' + esc(s.what) + '</b><i>' + esc(s.at) + (parts ? ' &middot; ' + parts : '') + (s.undone ? ' &middot; put back since' : '') + '</i></div>' +
+        '<button class="btn" data-back="' + esc(s.id) + '">Put back</button></div>';
+    }).join("") : '<div class="orgnote">Nothing yet. From now on every step is listed here.</div>';
+  }
+  async function doAct(op, body, btn) {
+    if (working) return; working = true;
+    if (btn) { btn.disabled = true; btn.textContent = op === "saveLayout" ? "Saving \u2026" : "Putting back \u2026"; }
+    try { const j = await act(op, body); toast(j.message); return true; }
+    catch (err) { toast(err.message, true); return false; }
+    finally { working = false; if (!closed) refresh(); }
+  }
+  async function save(btn) {
+    const inp = v.querySelector("#layName"), n = inp.value.trim();
+    if (!n) { toast("Give the layout a name.", true); inp.focus(); return; }
+    if (await doAct("saveLayout", { name: n }, btn)) inp.value = "";
+  }
+  v.addEventListener("click", async e => {
+    if (e.target === v) { close(); return; }
+    const t = e.target.closest("button");
+    if (!t) return;
+    if (t.dataset.a === "close") close();
+    else if (t.dataset.a === "save") save(t);
+    else if (t.dataset.put) doAct("putLayout", { id: t.dataset.put }, t);
+    else if (t.dataset.back) doAct("putBack", { id: t.dataset.back }, t);
+    else if (t.dataset.del) { if (await confirmBox("Delete " + t.dataset.name + "?", "The saved layout is gone. Your windows stay where they are.", "Delete", true)) doAct("deleteLayout", { id: t.dataset.del }); }
+  });
+  v.addEventListener("keydown", e => {
+    if (e.key === "Escape" && v.isConnected && document.querySelectorAll(".veil").length === 1) close();
+    if (e.key === "Enter" && e.target.id === "layName") save(v.querySelector('[data-a="save"]'));
+  });
+  v.querySelector("#layName").focus();
+  refresh();
+}
 $("#swSnap").addEventListener("click", () => run("setting", { key: "keepSnaps", value: !S.settings.keepSnaps }));
 
 // Drag a box on the map: every window tile it touches is picked, in reading order (top row first,

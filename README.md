@@ -113,9 +113,17 @@ other app's windows too.
   puts the sessions that work on the same thing together, and names each group for it. A new
   sentence replaces the areas, unless it says "also" or "change". This runs through the Claude
   Code program already on your computer and your own Claude sign-in: Brinback holds no key and
-  no account. Claude is sent your sentence, your screens and one line per open session (name,
-  project, what it did last) - not the conversations - and runs with no tools. Without Claude
+  no account. Claude is sent your sentence, your screens and, per open session, its name,
+  project, the first thing you asked in it and the last few, and the start of the last answer -
+  short excerpts, not the conversations - and runs with no tools. A name alone says too little
+  ("Fix it" can be about anything), so this is what lets it tell what each session is about. Without Claude
   Code the box is not there and the areas still work by hand. Windows only for now.
+- **Undo, history and saved layouts.** Everything Brinback does to your windows or your groups
+  is a step in *History*: Deploy, Organize, Side by side, Arrange, a deleted group, a snap layout
+  the keeper saved on its own. *Put back* returns the windows that step moved and your groups as
+  they were just before it; *Undo* (or Ctrl+Z) puts back the latest. Putting back is a step too,
+  so it can be put back in turn. *Save where everything is now* keeps a named layout of every
+  window, to return to any time. The last 60 steps are kept in %APPDATA%/Brinback/history.json.
 - **Bring to front, minimize.** Bring a group's windows on top of everything without moving
   them - the quick answer to two groups stacked on one screen - or minimize them all.
   Double-click any window on the map to bring just that one to the front.

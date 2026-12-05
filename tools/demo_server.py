@@ -81,7 +81,7 @@ ARRANGE = {
   "4": [dict(id="grid", name="Grid 2 x 2", boxes=[[0,0,.5,.5],[.5,0,.5,.5],[0,.5,.5,.5],[.5,.5,.5,.5]]), dict(id="columns", name="Four columns", boxes=[[0,0,.25,1],[.25,0,.25,1],[.5,0,.25,1],[.75,0,.25,1]]),
         dict(id="halfThree", name="Half and three stacked", boxes=[[0,0,.5,1],[.5,0,.5,T],[.5,T,.5,T],[.5,TT,.5,T]])],
 }
-STATE = dict(monitors=M, arrange=ARRANGE, windows=W, groups=G, detected=D, detectedAll=D, claudeFound=True, ask=True, version="1.7.3", platform="windows",
+STATE = dict(monitors=M, arrange=ARRANGE, windows=W, groups=G, detected=D, detectedAll=D, claudeFound=True, ask=True, undo="Organize sessions", version="1.7.4", platform="windows",
              update=dict(version="1.7.3", working=False, error=None) if "--update" in sys.argv else None,   # shows the Update button
             
              settings=dict(autoRestore=True, startWithWindows=True, keepSnaps=False, hotkey="Ctrl+Alt+Shift+C", hotkeyProblem=None))
@@ -98,6 +98,13 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         body = json.loads(self.rfile.read(int(self.headers.get("Content-Length") or 0)) or b"{}")
         op = body.get("op")
+        if op == "history":   # made-up steps and one saved layout
+            return self.send(200, json.dumps(dict(undo="Organize sessions", layouts=[dict(id="l1", name="Normal day", saved="05 Dec 09:12", windows=14, claude=9)],
+                steps=[dict(id="s3", at="05 Dec 15:45:06", what="Organize sessions", moved=13, groups=True, undone=False, putBack=False),
+                       dict(id="s2", at="05 Dec 15:39:53", what="Side by side: the website", moved=4, groups=False, undone=True, putBack=False),
+                       dict(id="s1", at="05 Dec 15:30:47", what="Save group Pitch", moved=0, groups=True, undone=False, putBack=False)])), "application/json")
+        if op in ("undo", "putBack", "putLayout", "saveLayout", "deleteLayout"):
+            return self.send(200, json.dumps(dict(ok=True, message="Demo: nothing moves here.")), "application/json")
         if op == "search":   # what the sessions are about, made up: Brinback reads it from Claude's own files
             q = (body.get("q") or "").lower()
             said = {"Pitch outline": "... the investor pitch deck needs the market slide before Friday ...",

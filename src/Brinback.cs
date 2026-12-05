@@ -52,7 +52,7 @@ namespace Brinback
     // compares it with the tag of the latest release.
     static class AppInfo
     {
-        public const string Version = "1.7.3";
+        public const string Version = "1.7.4";
         public const string Repo = "Balkaris-ch/brinback";
     }
 
@@ -943,6 +943,8 @@ namespace Brinback
             public long Active;
             public string Status, Needs, Cat;                    // the Claude app's own line on how the last turn ended
             public string Last;                                  // else: the start of Claude's last answer
+            public string First;                                 // the first thing asked in it
+            public List<string> Asks = new List<string>();       // the last few things asked, oldest first
             public string Low { get { if (low == null) low = Raw.ToString().ToLowerInvariant(); return low; } }   // same length as Raw
         }
 
@@ -1129,6 +1131,7 @@ namespace Brinback
             if (len == from) return 0;
             var chunk = new StringBuilder();
             string last = null;
+            var asked = new List<string>();
             long done = from, pos = from;
             using (var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
             {
@@ -1142,22 +1145,55 @@ namespace Brinback
                     for (int i = 0; i < n; i++)
                     {
                         if (buf[i] != (byte)'\n') continue;
-                        if (!skip) { line.Write(buf, s, i - s); Take(line.GetBuffer(), (int)line.Length, chunk, ref last); }
+                        if (!skip) { line.Write(buf, s, i - s); Take(line.GetBuffer(), (int)line.Length, chunk, ref last, asked); }
                         line.SetLength(0); skip = false; s = i + 1; done = pos + i + 1;
                     }
                     if (!skip) { line.Write(buf, s, n - s); if (line.Length > MaxLine) { skip = true; line.SetLength(0); } }
                     pos += n;
-                    if (chunk.Length > 64 * 1024) { Flush(d, path, chunk, done, last); last = null; }
+                    if (chunk.Length > 64 * 1024) { Flush(d, path, chunk, done, last, asked); last = null; }
                 }
             }
-            Flush(d, path, chunk, done, last);
+            Flush(d, path, chunk, done, last, asked);
             return done - from;
         }
 
-        static void Flush(Doc d, string path, StringBuilder chunk, long done, string last)
+        static void Flush(Doc d, string path, StringBuilder chunk, long done, string last, List<string> asked)
         {
-            lock (gate) { if (chunk.Length > 0) { d.Raw.Append(chunk); d.low = null; } d.Done[path] = done; if (last != null) d.Last = last; }
-            chunk.Clear();
+            lock (gate)
+            {
+                if (chunk.Length > 0) { d.Raw.Append(chunk); d.low = null; }
+                d.Done[path] = done; if (last != null) d.Last = last;
+                if (asked.Count > 0)
+                {
+                    if (d.First == null) d.First = asked[0];
+                    d.Asks.AddRange(asked);
+                    if (d.Asks.Count > 3) d.Asks.RemoveRange(0, d.Asks.Count - 3);
+                }
+            }
+            chunk.Clear(); asked.Clear();
+        }
+
+        // What a session was asked, for Claude to tell what the session is about: the first ask
+        // and the last three, each as one plain line.
+        static string Ask1(string t, int max)
+        {
+            t = Regex.Replace(t, @"\s+", " ").Trim();
+            if (t.Length <= max) return t;
+            int cut = t.LastIndexOf(' ', max - 2);
+            return t.Substring(0, cut > max / 2 ? cut : max - 2) + "\u2026";
+        }
+
+        static void Told(Item it, out string first, out List<string> asks, out string last)
+        {
+            first = null; asks = new List<string>(); last = null;
+            if (it.Key == null) return;
+            lock (gate)
+            {
+                Doc d;
+                if (!docs.TryGetValue(it.Key, out d)) return;
+                first = d.First; last = d.Last;
+                asks = d.Asks.Where(a => a != d.First).ToList();
+            }
         }
 
         // The start of an answer, as one plain line: no markdown marks, at most about two lines' worth.
@@ -1175,7 +1211,7 @@ namespace Brinback
         static readonly Regex Tag = new Regex(@"</?[A-Za-z][\w\-]*(\s[^<>]*)?>", RegexOptions.Compiled);
 
         // One line of a conversation: keep it when it is something typed or answered.
-        static void Take(byte[] b, int len, StringBuilder into, ref string last)
+        static void Take(byte[] b, int len, StringBuilder into, ref string last, List<string> asked)
         {
             if (len < 40 || len > MaxLine) return;
             string s = Encoding.UTF8.GetString(b, 0, len);
@@ -1198,6 +1234,9 @@ namespace Brinback
                     if (pd != null && Claude.Str(pd, "type") == "text") said = Add(Claude.Str(pd, "text"), into) ?? said;
                 }
             if (type == "assistant" && said != null) last = Gist(said);
+            if (type == "user" && said != null && said.Length >= 8 && !said.StartsWith("[Request interrupted", StringComparison.Ordinal)
+                && !said.StartsWith("This session is being continued", StringComparison.Ordinal))
+                asked.Add(Ask1(said, asked.Count == 0 ? 400 : 240));
         }
 
         static bool Flag(Dictionary<string, object> o, string k) { object v; return o.TryGetValue(k, out v) && v is bool && (bool)v; }
@@ -1747,9 +1786,24 @@ namespace Brinback
             return h < 1 ? "within the hour" : h < 24 ? Math.Round(h) + " h ago" : Math.Round(h / 24) + " days ago";
         }
 
-        // The rules, from a sentence: Claude gets the sentence, the screens and one line per open
-        // session (name, project, what it did last) - not the conversations - and answers with
-        // areas. They are saved like rules set by hand.
+        // One open session as Claude is shown it: its name, project, the words it uses most, the
+        // first thing asked in it and the last few, how its last turn ended and the start of the
+        // last answer. A name alone says too little - "Fix it" or "Landing" can be about anything,
+        // and Organize grouped sessions by their names before 1.7.4.
+        static Dictionary<string, object> Describe(Item it, string id)
+        {
+            string first, last; List<string> asks;
+            Told(it, out first, out asks, out last);
+            return new Dictionary<string, object> {
+                { "id", id }, { "title", it.W.Title }, { "project", it.Folder },
+                { "startedWith", first }, { "recentAsks", asks }, { "lastAnswer", last }, { "lastDid", it.Status },
+                { "words", it.Vec.Where(kv => !kv.Key.StartsWith("@")).OrderByDescending(kv => kv.Value).Take(8).Select(kv => kv.Key).ToList() },
+                { "lastUsed", AgoWords(it.Active) } };
+        }
+
+        // The rules, from a sentence: Claude gets the sentence, the screens and each open session
+        // as Describe shows it (short excerpts, not the conversations), and answers with areas.
+        // They are saved like rules set by hand.
         public static Dictionary<string, object> AskRules(string say, List<Mon> mons)
         {
             var res = new Dictionary<string, object>();
@@ -1768,10 +1822,9 @@ namespace Brinback
                 keyOf[id] = it.Key; idOf[it.Key] = id;
                 var on = mons.FirstOrDefault(m => m.Index == it.W.Mon);
                 string grp; own.TryGetValue(it, out grp);
-                sessions.Add(new Dictionary<string, object> {
-                    { "id", id }, { "title", it.W.Title }, { "project", it.Folder },
-                    { "about", it.Vec.Where(kv => !kv.Key.StartsWith("@")).OrderByDescending(kv => kv.Value).Take(6).Select(kv => kv.Key).ToList() },
-                    { "lastDid", it.Status }, { "lastUsed", AgoWords(it.Active) }, { "onScreenNow", on == null ? null : on.Name }, { "inOwnGroup", grp } });
+                var s = Describe(it, id);
+                s["onScreenNow"] = on == null ? null : on.Name; s["inOwnGroup"] = grp;
+                sessions.Add(s);
             }
             // The person's own groups, and the screen each is on.
             var ownGroups = new List<object>();
@@ -1797,7 +1850,7 @@ namespace Brinback
                 "A person has several screens and many Claude session windows open. They say, in their own words, how they want the sessions laid out. Turn that into rules.\n\n" +
                 "REQUEST (the person's words):\n" + say + "\n\n" +
                 "SCREENS (JSON; x and y are the top-left corner in pixels, so smaller x is further left and smaller y is higher up):\n" + js.Serialize(screens) + "\n\n" +
-                "OPEN SESSIONS (JSON; inOwnGroup names the person's own saved group the session is in, if any):\n" + js.Serialize(sessions) + "\n\n" +
+                "OPEN SESSIONS (JSON; startedWith is the first thing the person asked in it, recentAsks the last few, lastAnswer the start of Claude's last answer, words the words it uses most; inOwnGroup names the person's own saved group the session is in, if any):\n" + js.Serialize(sessions) + "\n\n" +
                 "THE PERSON'S OWN GROUPS (JSON; each is a set of sessions the person arranged on one screen themselves):\n" + js.Serialize(ownGroups) + "\n\n" +
                 "CURRENT RULES (JSON, may be empty):\n" + js.Serialize(current) + "\n\n" +
                 "If the person does not ask for a layout but only wants to see the sessions about one subject (for example 'show me everything about the website', 'bring up the invoice sessions', 'where are my shop sessions'), answer only {\"show\":{\"about\":\"the subject in two to four words\",\"sessions\":[{\"id\":\"s1\",\"why\":\"a few words\"}],\"note\":\"\"}} with these rules:\n" +
@@ -1807,7 +1860,7 @@ namespace Brinback
                 "What the fields mean:\n" +
                 "- keepOwnGroups: true unless the person clearly asks to reorganize everything, their own groups too. When true, sessions in the person's own groups stay exactly where they are: put none of them in any area or group, and leave the screens of those groups to them unless the person gives such a screen to something else.\n" +
                 "- An area is a set of sessions that belong together, with the screens it may use. Name areas with the person's own words. List the most important area first.\n" +
-                "- sessions: every open session that belongs to the area, by id. Judge by title, project, what it is about and what it did last. A session is in at most one area. Read the person's words exactly: if they narrow an area (for example 'shop experiments' rather than 'shop'), only sessions that fit the narrower meaning belong in it, and the others are extras. When unsure, leave it out.\n" +
+                "- sessions: every open session that belongs to the area, by id. Judge by what the session is actually about: what was asked in it (startedWith, recentAsks) and answered, more than its title, which is often vague. A session is in at most one area. Read the person's words exactly: if they narrow an area (for example 'shop experiments' rather than 'shop'), only sessions that fit the narrower meaning belong in it, and the others are extras. When unsure, leave it out.\n" +
                 "- groups: split the area's sessions into groups of two to four that work on the same thing (the same app, feature, document or client), each with a short name of two or three words for what they share. Every session of the area is in exactly one group. A group of one only when nothing else is close. Each group fills one screen; the groups take turns on the area's screens.\n" +
                 "- Sessions in no area are the extras. Group them the same way in extras.groups, as few groups as hold them - four to a group where you can. Never make an area for extras.\n" +
                 "- projects: project folders whose sessions all belong to the area, so sessions opened later land there too. Only folders that appear in the list, and none that is shared between areas.\n" +
@@ -1903,16 +1956,13 @@ namespace Brinback
             {
                 var it = items[i]; string id = "s" + (i + 1);
                 byId[id] = it;
-                sessions.Add(new Dictionary<string, object> {
-                    { "id", id }, { "title", it.W.Title }, { "project", it.Folder },
-                    { "about", it.Vec.Where(kv => !kv.Key.StartsWith("@")).OrderByDescending(kv => kv.Value).Take(8).Select(kv => kv.Key).ToList() },
-                    { "lastDid", it.Status }, { "lastUsed", AgoWords(it.Active) } });
+                sessions.Add(Describe(it, id));
             }
             var js = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
             string prompt =
                 "A person has many Claude session windows open and wants to see the ones about one subject.\n\n" +
                 "SUBJECT (the person's words):\n" + say + "\n\n" +
-                "OPEN SESSIONS (JSON):\n" + js.Serialize(sessions) + "\n\n" +
+                "OPEN SESSIONS (JSON; startedWith is the first thing the person asked in it, recentAsks the last few, lastAnswer the start of Claude's last answer, words the words it uses most):\n" + js.Serialize(sessions) + "\n\n" +
                 PickRules;
             var sw = Stopwatch.StartNew();
             string problem; bool signIn;
@@ -2280,6 +2330,7 @@ namespace Brinback
                     // Kept on their own from layouts Organize made (1.7.2 did not tell them apart): not yours.
                     var junk = new HashSet<Group>(D.Groups.Where(g => !g.Org && Topics.OrganizeMade(g)));
                     if (junk.Count > 0) { D.Groups.RemoveAll(junk.Contains); Log.Write("store: " + junk.Count + " group(s) kept from Organize's own layouts removed"); }
+                    History.Baseline();
                 }
                 catch (Exception e)
                 {
@@ -2298,7 +2349,11 @@ namespace Brinback
         // Temp file, then replace. A crash or a full disk halfway through must never leave an
         // empty groups.json behind. Once a day the current file is copied to backups\ first; the
         // last 14 days are kept.
-        public static void Save()
+        public static void Save() { Save(null); }
+
+        // why: what changed the groups, for History when it happened outside an action of yours
+        // (the snap keeper).
+        public static void Save(string why)
         {
             lock (Gate)
             {
@@ -2310,6 +2365,7 @@ namespace Brinback
                 File.WriteAllText(tmp, json, new UTF8Encoding(false));
                 if (File.Exists(FilePath)) File.Replace(tmp, FilePath, null);
                 else File.Move(tmp, FilePath);
+                History.Saved(why);
             }
         }
 
@@ -2567,6 +2623,377 @@ namespace Brinback
                 }
             }
             catch (Exception e) { Log.Write("legacy: startup not carried over - " + e.Message); }
+        }
+    }
+
+    // ============================================================ history and saved layouts
+
+    // Everything Brinback does to your windows or your groups can be put back. Before an action
+    // every window and the groups are noted; after it, whatever changed is kept as a step (the
+    // last 60, in history.json). Changes made on their own - the snap keeper keeping or following
+    // a layout - are steps too. Putting a step back returns the windows it moved, the groups as
+    // they were before it, and the stacking order of the moment before it. That is a step
+    // itself, so it can be put back in turn. A saved layout is the same note of every window,
+    // kept under a name until you delete it.
+    class Shot
+    {
+        public long Handle; public string SessionId, Title, Process;
+        public int X, Y, W, H, Z; public bool Min, Max, Snapped;
+    }
+
+    class Step
+    {
+        public string Id, At, What; public long Ms;
+        public List<Shot> Wins = new List<Shot>();       // every window just before it - for the stacking order
+        public List<long> Moved = new List<long>();      // the ones it moved
+        public string Groups;                            // the groups just before it, when it changed them
+        public string Undoes;                            // a put-back: the step it put back
+        public bool Undone;                              // put back since
+    }
+
+    class SavedLayout { public string Id, Name, Saved; public List<Shot> Wins = new List<Shot>(); }
+
+    class GroupsPart { public List<Group> Groups = new List<Group>(); public List<string> Dismissed = new List<string>(); public Rules Rules = new Rules(); }
+
+    class HistoryFile { public List<Step> Steps = new List<Step>(); public List<SavedLayout> Layouts = new List<SavedLayout>(); }
+
+    static class History
+    {
+        static readonly object gate = new object();
+        static HistoryFile F;
+        static string last;                              // the groups as last noted
+        [ThreadStatic] static int depth;                 // inside an action: its changes are noted at its end
+        static readonly JavaScriptSerializer Ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+        const int Keep = 60;
+        static string FilePath { get { return Path.Combine(Store.Dir, "history.json"); } }
+
+        static HistoryFile Load()
+        {
+            if (F != null) return F;
+            try { if (File.Exists(FilePath)) F = Ser.Deserialize<HistoryFile>(File.ReadAllText(FilePath, Encoding.UTF8)); }
+            catch (Exception e)
+            {
+                Log.Write("history: history.json could not be read (" + e.Message + ") - kept aside, starting a new one");
+                try { File.Copy(FilePath, FilePath + ".unreadable", true); } catch { }
+            }
+            if (F == null) F = new HistoryFile();
+            if (F.Steps == null) F.Steps = new List<Step>();
+            if (F.Layouts == null) F.Layouts = new List<SavedLayout>();
+            foreach (var s in F.Steps) { if (s.Wins == null) s.Wins = new List<Shot>(); if (s.Moved == null) s.Moved = new List<long>(); }
+            foreach (var l in F.Layouts) if (l.Wins == null) l.Wins = new List<Shot>();
+            return F;
+        }
+
+        static void Write()
+        {
+            try
+            {
+                Directory.CreateDirectory(Store.Dir);
+                string tmp = FilePath + ".tmp";
+                File.WriteAllText(tmp, Ser.Serialize(F), new UTF8Encoding(false));
+                if (File.Exists(FilePath)) File.Replace(tmp, FilePath, null); else File.Move(tmp, FilePath);
+            }
+            catch (Exception e) { Log.Write("history: not written - " + e.Message); }
+        }
+
+        static string GroupsNow()
+        {
+            lock (Store.Gate) return Ser.Serialize(new GroupsPart { Groups = Store.D.Groups, Dismissed = Store.D.Dismissed, Rules = Store.D.Rules });
+        }
+
+        // The groups as loaded: what the next change is measured against.
+        public static void Baseline() { try { last = GroupsNow(); } catch { } }
+
+        // Called by Store.Save, holding the store's lock. Outside an action, a change to the groups
+        // is a step of its own.
+        public static void Saved(string why)
+        {
+            if (depth > 0) return;
+            try
+            {
+                string now = GroupsNow();
+                if (last != null && now != last) Add(new Step { What = why ?? "Groups changed", Groups = last });
+                last = now;
+            }
+            catch (Exception e) { Log.Write("history: " + e.Message); }
+        }
+
+        static List<Shot> Capture()
+        {
+            var open = Desk.List(Desk.Monitors());
+            var bySession = new Dictionary<string, string>();
+            foreach (var kv in Claude.Titles()) if (!bySession.ContainsKey(kv.Value)) bySession[kv.Value] = kv.Key;
+            return open.Select(w => new Shot { Handle = w.Handle, Title = w.Title, Process = w.Process,
+                SessionId = w.IsClaude && bySession.ContainsKey(w.Title) ? bySession[w.Title] : null,
+                X = w.X, Y = w.Y, W = w.W, H = w.H, Z = w.Z, Min = w.Min, Max = w.Max, Snapped = w.Snapped }).ToList();
+        }
+
+        static bool Differs(Win w, Shot s)
+        {
+            if (w.Min != s.Min || w.Max != s.Max) return true;
+            return Math.Abs(w.X - s.X) > 4 || Math.Abs(w.Y - s.Y) > 4 || Math.Abs(w.W - s.W) > 4 || Math.Abs(w.H - s.H) > 4;
+        }
+
+        static bool Differs(Shot a, Shot b)
+        {
+            if (a.Min != b.Min || a.Max != b.Max) return true;
+            return Math.Abs(a.X - b.X) > 4 || Math.Abs(a.Y - b.Y) > 4 || Math.Abs(a.W - b.W) > 4 || Math.Abs(a.H - b.H) > 4;
+        }
+
+        static Slot SlotOf(Shot s) { return new Slot { SessionId = s.SessionId, Title = s.Title, Process = s.Process, X = s.X, Y = s.Y, W = s.W, H = s.H, Max = s.Max, Z = s.Z }; }
+
+        // Run an action and keep what it changed as a step.
+        public static T Around<T>(string what, Func<T> act)
+        {
+            if (depth > 0) return act();
+            List<Shot> before = null; string gb = null;
+            try { before = Capture(); gb = GroupsNow(); } catch (Exception e) { Log.Write("history: " + e.Message); }
+            depth++;
+            try { return act(); }
+            finally
+            {
+                depth--;
+                if (before != null) try { Note(what, before, gb, null); } catch (Exception e) { Log.Write("history: " + e.Message); }
+            }
+        }
+
+        static Step Note(string what, List<Shot> before, string gb, string undoes)
+        {
+            var after = new Dictionary<long, Shot>();
+            foreach (var s in Capture()) after[s.Handle] = s;
+            string ga = GroupsNow();
+            var moved = before.Where(b => { Shot a; return after.TryGetValue(b.Handle, out a) && Differs(a, b); }).Select(b => b.Handle).ToList();
+            bool changed = gb != ga;
+            last = ga;
+            if (moved.Count == 0 && !changed && undoes == null) return null;
+            var st = new Step { What = what, Wins = before, Moved = moved, Groups = changed ? gb : null, Undoes = undoes };
+            Add(st);
+            return st;
+        }
+
+        static void Add(Step s)
+        {
+            s.Id = Store.NewId(); s.At = DateTime.Now.ToString("dd MMM HH:mm:ss");
+            s.Ms = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
+            lock (gate)
+            {
+                Load().Steps.Add(s);
+                if (F.Steps.Count > Keep) F.Steps.RemoveRange(0, F.Steps.Count - Keep);
+                Write();
+            }
+            Log.Write("history: " + s.What + " - " + s.Moved.Count + " window(s) moved" + (s.Groups != null ? ", groups changed" : ""));
+        }
+
+        // The latest step not yet put back - what Undo puts back.
+        public static Step LastUndoable()
+        {
+            lock (gate) return Load().Steps.LastOrDefault(s => !s.Undone && s.Undoes == null);
+        }
+
+        // Put a step back: the windows it moved where they were just before it, the groups as they
+        // were just before it, the stacking order of that moment.
+        public static string PutBack(string id)
+        {
+            Step s;
+            lock (gate) s = Load().Steps.FirstOrDefault(x => x.Id == id);
+            if (s == null) return null;
+            if (s.Groups != null && Store.Blocked) return "Your saved groups cannot be read right now, so nothing was put back.";
+            List<Shot> before = Capture(); string gb = GroupsNow();
+            int placed, missing;
+            depth++;
+            try
+            {
+                if (s.Groups != null) PutGroups(s.Groups);
+                placed = Put(s.Wins, new HashSet<long>(s.Moved), out missing);
+            }
+            finally { depth--; }
+            // Putting back a put-back is doing the step again.
+            string label = s.Undoes == null ? "Put back: " + s.What
+                : s.What.StartsWith("Put back: ") ? "Again: " + s.What.Substring(10)
+                : s.What.StartsWith("Again: ") ? "Put back: " + s.What.Substring(7) : "Put back: " + s.What;
+            Note(label, before, gb, s.Id);
+            lock (gate)
+            {
+                s.Undone = true;
+                // Putting back a put-back: the step that one put back is in force again.
+                var o = s.Undoes == null ? null : F.Steps.FirstOrDefault(x => x.Id == s.Undoes);
+                if (o != null) o.Undone = false;
+                Write();
+            }
+            Log.Write("history: put back '" + s.What + "' - " + placed + " window(s) moved back" + (missing > 0 ? ", " + missing + " not open" : "") + (s.Groups != null ? ", groups as before" : ""));
+            var parts = new List<string>();
+            if (s.Moved.Count > 0) parts.Add(placed == 1 ? "1 window is back where it was" : placed + " windows are back where they were");
+            if (s.Groups != null) parts.Add("your groups are as they were before it");
+            string msg = "Put back " + UiFont.Plain(s.What) + ": " + (parts.Count > 0 ? string.Join(", ", parts) : "nothing had to move") + ".";
+            if (missing > 0) msg += " " + (missing == 1 ? "1 window it moved is" : missing + " windows it moved are") + " not open any more.";
+            return msg + " Undo puts this back too.";
+        }
+
+        static void PutGroups(string json)
+        {
+            var p = Ser.Deserialize<GroupsPart>(json);
+            if (p == null || p.Groups == null) return;
+            lock (Store.Gate)
+            {
+                foreach (var g in p.Groups) if (g.Slots == null) g.Slots = new List<Slot>();
+                Store.D.Groups = p.Groups;
+                Store.D.Dismissed = p.Dismissed ?? new List<string>();
+                Store.D.Rules = Topics.Clean(p.Rules);
+                Store.Save();
+            }
+        }
+
+        // The open window a noted one is now: the same window if it is still open, else a Claude
+        // window showing the same session, else one with the same app and title.
+        static Win Match(Shot s, List<Win> open, Dictionary<string, string> titles, HashSet<long> used)
+        {
+            Func<Win, bool> app = x => !used.Contains(x.Handle) && string.Equals(x.Process, s.Process, StringComparison.OrdinalIgnoreCase);
+            var w = open.FirstOrDefault(x => x.Handle == s.Handle && app(x));
+            if (w != null) return w;
+            string want = s.SessionId != null && titles.ContainsKey(s.SessionId) ? titles[s.SessionId] : s.Title;
+            return open.Where(x => app(x) && (x.Title == want || x.Title == s.Title))
+                       .OrderBy(x => Math.Abs(x.X - s.X) + Math.Abs(x.Y - s.Y)).FirstOrDefault();
+        }
+
+        // Windows back to where the shots say. only: just those (by the handle they had); null for
+        // all of them. Returns how many were moved; missing: how many of them are not open.
+        static int Put(List<Shot> shots, HashSet<long> only, out int missing)
+        {
+            missing = 0; int placed = 0;
+            lock (Layouts.DeployGate)
+            {
+                Snapper.Busy = true;
+                try
+                {
+                    var mons = Desk.Monitors(); var open = Desk.List(mons); var titles = Claude.Titles();
+                    var used = new HashSet<long>();
+                    var all = new List<KeyValuePair<Shot, Win>>();
+                    // The ones to move matched first, so a lookalike never takes their window.
+                    foreach (var s in shots.OrderBy(x => only == null || only.Contains(x.Handle) ? 0 : 1).ThenBy(x => x.Z))
+                    {
+                        var w = Match(s, open, titles, used);
+                        if (w == null) { if (only == null || only.Contains(s.Handle)) missing++; continue; }
+                        used.Add(w.Handle); all.Add(new KeyValuePair<Shot, Win>(s, w));
+                    }
+                    var todo = all.Where(p => (only == null || only.Contains(p.Key.Handle)) && Differs(p.Value, p.Key)).ToList();
+
+                    // Out of the snap groups they are in now, or Windows takes the rest along.
+                    foreach (var p in todo) { var hw = new IntPtr(p.Value.Handle); if (N.IsArranged(hw)) N.ShowWindow(hw, N.SW_RESTORE); }
+                    if (todo.Count > 0) Thread.Sleep(300);
+                    foreach (var p in todo)
+                    {
+                        var s = p.Key;
+                        if (Desk.Place(p.Value.Handle, s.X, s.Y, s.W, s.H, s.Max)) placed++;
+                        if (s.Min) N.ShowWindow(new IntPtr(p.Value.Handle), 7);          // SW_SHOWMINNOACTIVE
+                    }
+
+                    // Snapped ones snapped again. Per screen, with the windows still snapped there that
+                    // do not overlap them, a whole layout is formed as one Windows snap group.
+                    var resnap = todo.Where(p => p.Key.Snapped && !p.Key.Min && !p.Key.Max).ToList();
+                    var done = new HashSet<long>();
+                    foreach (var set in resnap.GroupBy(p => Snapper.MonOf(SlotOf(p.Key), mons)))
+                    {
+                        var m = set.Key; if (m == null) continue;
+                        var layer = set.ToList();
+                        foreach (var p in all.Where(p => p.Key.Snapped && !p.Key.Min && !p.Key.Max && !layer.Contains(p) && Snapper.MonOf(SlotOf(p.Key), mons) == m).OrderBy(p => p.Key.Z))
+                            if (layer.All(q => Layouts.Inter(p.Key.X + 7, p.Key.Y, p.Key.W - 14, p.Key.H - 7, q.Key.X + 7, q.Key.Y, q.Key.W - 14, q.Key.H - 7) < 0.05 * Math.Max(1.0, (double)p.Key.W * p.Key.H)))
+                                layer.Add(p);
+                        var slots = layer.Select(p => SlotOf(p.Key)).ToList();
+                        if (layer.Count >= 2 && SnapGroups.LooksLikeLayout(slots, m))
+                        {
+                            var members = layer.OrderBy(p => p.Key.Y).ThenBy(p => p.Key.X).ToList();
+                            foreach (var p in members) { var hw = new IntPtr(p.Value.Handle); if (N.IsArranged(hw)) N.ShowWindow(hw, N.SW_RESTORE); }
+                            Thread.Sleep(300);
+                            foreach (var p in members) Desk.Place(p.Value.Handle, p.Key.X, p.Key.Y, p.Key.W, p.Key.H, false);
+                            Thread.Sleep(200);
+                            Snapper.CloseSnapAssist();
+                            string why;
+                            if (SnapGroups.Form(members.Select(p => p.Value).ToList(), members.Select(p => SnapGroups.Rel(SlotOf(p.Key), m)).ToList(), m, out why))
+                                foreach (var p in members) done.Add(p.Value.Handle);
+                            else Log.Write("history: snap group on " + m.Name + " not formed again (" + (why ?? "?") + ") - snapping one by one");
+                        }
+                    }
+                    bool snappedAny = false;
+                    foreach (var p in resnap.Where(p => !done.Contains(p.Value.Handle)))
+                    {
+                        var sl = SlotOf(p.Key); var zone = Snapper.ZoneOf(sl, mons);
+                        if (zone != Zone.None && Snapper.Snap(p.Value.Handle, sl, Snapper.MonOf(sl, mons), zone)) snappedAny = true;
+                    }
+                    if (snappedAny) Snapper.CloseSnapAssist();
+
+                    // The stacking order of that moment: lowest first, so the top one ends on top.
+                    foreach (var p in all.Where(p => !p.Key.Min).OrderByDescending(p => p.Key.Z))
+                        if (!N.IsIconic(new IntPtr(p.Value.Handle))) Desk.Raise(p.Value.Handle);
+                }
+                finally { Snapper.Busy = false; }
+            }
+            return placed;
+        }
+
+        // ---- saved layouts
+
+        public static string SaveLayout(string name)
+        {
+            name = (name ?? "").Trim();
+            if (name == "") return null;
+            var shots = Capture();
+            lock (gate)
+            {
+                Load();
+                F.Layouts.RemoveAll(l => string.Equals(l.Name, name, StringComparison.OrdinalIgnoreCase));
+                F.Layouts.Insert(0, new SavedLayout { Id = Store.NewId(), Name = name, Saved = DateTime.Now.ToString("dd MMM HH:mm"), Wins = shots });
+                Write();
+            }
+            Log.Write("history: saved layout '" + name + "' (" + shots.Count + " windows)");
+            return "Saved " + name + ": where all " + shots.Count + " windows are right now. Put back returns them there, any time.";
+        }
+
+        public static string PutLayout(string id)
+        {
+            SavedLayout l;
+            lock (gate) l = Load().Layouts.FirstOrDefault(x => x.Id == id);
+            if (l == null) return null;
+            List<Shot> before = Capture(); string gb = GroupsNow();
+            int placed, missing;
+            depth++;
+            try { placed = Put(l.Wins, null, out missing); }
+            finally { depth--; }
+            Note("Put back layout " + l.Name, before, gb, null);
+            Log.Write("history: put back layout '" + l.Name + "' - " + placed + " moved, " + missing + " not open");
+            return "Put back " + UiFont.Plain(l.Name) + ": " + (placed == 1 ? "1 window moved" : placed + " windows moved") + (placed == 0 ? " - everything was already there" : "") +
+                   (missing > 0 ? ", " + missing + " of its windows are not open" : "") + ". Undo puts this back too.";
+        }
+
+        public static string DeleteLayout(string id)
+        {
+            lock (gate)
+            {
+                var l = Load().Layouts.FirstOrDefault(x => x.Id == id);
+                if (l == null) return null;
+                F.Layouts.Remove(l); Write();
+                return "Deleted the layout " + UiFont.Plain(l.Name) + ". Your windows were not touched.";
+            }
+        }
+
+        public static Dictionary<string, object> List()
+        {
+            lock (gate)
+            {
+                Load();
+                return new Dictionary<string, object> {
+                    { "steps", F.Steps.AsEnumerable().Reverse().Select(s => (object)new Dictionary<string, object> {
+                        { "id", s.Id }, { "at", s.At }, { "ms", s.Ms }, { "what", UiFont.Plain(s.What) }, { "moved", s.Moved.Count },
+                        { "groups", s.Groups != null }, { "undone", s.Undone }, { "putBack", s.Undoes != null } }).ToList() },
+                    { "layouts", F.Layouts.Select(l => (object)new Dictionary<string, object> {
+                        { "id", l.Id }, { "name", l.Name }, { "saved", l.Saved }, { "windows", l.Wins.Count },
+                        { "claude", l.Wins.Count(w => string.Equals(w.Process, Win.ClaudeProcess, StringComparison.OrdinalIgnoreCase)) } }).ToList() } };
+            }
+        }
+
+        public static string UndoLabel()
+        {
+            var s = LastUndoable();
+            return s == null ? null : UiFont.Plain(s.What);
         }
     }
 
@@ -2956,6 +3383,10 @@ namespace Brinback
                 var openOf = new Dictionary<Group, HashSet<long>>();
                 foreach (var g in Store.D.Groups)
                     openOf[g] = new HashSet<long>(Layouts.Resolve(g, open, titles, mons).Where(x => x.Window != null).Select(x => x.Window.Handle));
+                // A layout Organize made is Organize's. In 1.7.3 a kept snap group with the same
+                // windows followed it, and one of your groups took Organize's shape.
+                var byOrganize = new HashSet<long>(Store.D.Groups.Where(g => g.Org).SelectMany(g => openOf[g]));
+                if (handles.All(byOrganize.Contains)) return;
 
                 foreach (var g in Store.D.Groups)
                 {
@@ -2963,7 +3394,7 @@ namespace Brinback
                     // Already kept. A kept snap group follows a resized layout; a user's group does not.
                     if (g.Snap && Moved(g.Slots, slots))
                     {
-                        g.Slots = slots; g.Saved = DateTime.Now.ToString("dd MMM HH:mm"); Store.Save();
+                        g.Slots = slots; g.Saved = DateTime.Now.ToString("dd MMM HH:mm"); Store.Save("Snap group " + g.Name + " followed its windows");
                         Log.Write("snap: '" + g.Name + "' layout changed - kept");
                     }
                     return;
@@ -2983,10 +3414,12 @@ namespace Brinback
                     double j = gk.Intersect(keys).Count() / (double)Math.Max(1, gk.Union(keys).Count());
                     if (j >= 0.5 && j > best) { best = j; grew = g; }
                 }
+                string why;
                 if (grew != null)
                 {
                     grew.Slots = slots; grew.Saved = DateTime.Now.ToString("dd MMM HH:mm");
                     Log.Write("snap: '" + grew.Name + "' follows its layout on " + d.MonName + " (" + slots.Count + " windows)");
+                    why = "Snap group " + grew.Name + " followed its windows";
                 }
                 else
                 {
@@ -2994,8 +3427,9 @@ namespace Brinback
                     Store.D.Groups.Add(new Group { Id = Store.NewId(), Name = name, Snap = true, SnapScreen = d.MonName, Auto = true,
                                                    Slots = slots, Saved = DateTime.Now.ToString("dd MMM HH:mm") });
                     Log.Write("snap: kept a snap group on " + d.MonName + " as '" + name + "' (" + slots.Count + " windows)");
+                    why = "Kept a snap layout on " + d.MonName + " as " + name;
                 }
-                Store.Save();
+                Store.Save(why);
             }
         }
 
@@ -3788,6 +4222,7 @@ namespace Brinback
             res["version"] = AppInfo.Version;
             res["arrange"] = Arrange.All();
             res["ask"] = Ask.FoundSoon;
+            res["undo"] = History.UndoLabel();
             res["storeProblem"] = Store.Blocked ? (object)("Your saved groups could not be read yet (" + Store.Problem + "). Brinback keeps trying and saves nothing until then, so they are safe.") : null;
             res["update"] = Updater.State();
             res["platform"] = "windows";
@@ -3809,9 +4244,75 @@ namespace Brinback
         static Resp Ok(string msg) { return Resp.Json(200, new Dictionary<string, object> { { "ok", true }, { "message", msg } }); }
         static Resp Fail(int status, string msg) { return Resp.Json(status, new Dictionary<string, object> { { "error", msg } }); }
 
+        // What each action is called in History. Every one of them is noted, and can be put back.
+        static readonly Dictionary<string, string> Steps = new Dictionary<string, string> {
+            { "deploy", "Deploy" }, { "save", "Save group" }, { "update", "Update positions" }, { "rename", "Rename" },
+            { "delete", "Delete" }, { "auto", "Auto on or off" }, { "replace", "Swap a window" }, { "removeSlot", "Remove a window" },
+            { "front", "Bring to front" }, { "minimize", "Minimize" }, { "frontWindow", "Bring a window to front" }, { "arrange", "Arrange" },
+            { "frontClaude", "All Claude to front" }, { "minimizeClaude", "Minimize all Claude" }, { "setRules", "Organize: areas changed" },
+            { "organizeAsk", "Organize: told in words" }, { "organize", "Organize sessions" }, { "gather", "Stack all on main" },
+            { "frontHandles", "Bring to front" }, { "frontSubject", "Bring a subject to front" }, { "sideBySide", "Side by side" },
+            { "addToGroup", "Add to group" }, { "overlay", "Show on screen" }, { "overlayHandles", "Show on screen" } };
+
+        static string Label(string op, Dictionary<string, object> b)
+        {
+            string what = Steps[op];
+            var ids = L(b, "ids"); if (S(b, "id") != null) ids.Add(S(b, "id"));
+            List<string> names;
+            lock (Store.Gate) names = Store.D.Groups.Where(g => ids.Contains(g.Id)).Select(g => g.Name).ToList();
+            if (op == "save") names = new List<string> { (S(b, "name") ?? "").Trim() };
+            if (op == "rename") names.Add((S(b, "name") ?? "").Trim());
+            if (names.Count == 1 || op == "rename") what += " " + string.Join(" to ", names.Select(UiFont.Plain));
+            else if (names.Count > 1) what += " " + names.Count + " groups";
+            string about = S(b, "about");
+            if (!string.IsNullOrWhiteSpace(about)) what += ": " + UiFont.Plain(about.Trim());
+            return what.Length > 120 ? what.Substring(0, 120) : what;
+        }
+
         static Resp Action(Dictionary<string, object> b)
         {
             string op = S(b, "op") ?? "";
+            switch (op)
+            {
+                case "history":
+                {
+                    var h = History.List();
+                    h["undo"] = History.UndoLabel();
+                    return Resp.Json(200, h);
+                }
+                case "undo":
+                {
+                    var s = History.LastUndoable();
+                    if (s == null) return Fail(404, "Nothing to undo.");
+                    return Ok(History.PutBack(s.Id));
+                }
+                case "putBack":
+                {
+                    string m = History.PutBack(S(b, "id"));
+                    return m == null ? Fail(404, "That step is no longer in the history.") : Ok(m);
+                }
+                case "saveLayout":
+                {
+                    string m = History.SaveLayout(S(b, "name"));
+                    return m == null ? Fail(400, "Give the layout a name.") : Ok(m);
+                }
+                case "putLayout":
+                {
+                    string m = History.PutLayout(S(b, "id"));
+                    return m == null ? Fail(404, "No such layout.") : Ok(m);
+                }
+                case "deleteLayout":
+                {
+                    string m = History.DeleteLayout(S(b, "id"));
+                    return m == null ? Fail(404, "No such layout.") : Ok(m);
+                }
+            }
+            if (Steps.ContainsKey(op)) return History.Around(Label(op, b), () => Act(op, b));
+            return Act(op, b);
+        }
+
+        static Resp Act(string op, Dictionary<string, object> b)
+        {
             switch (op)
             {
                 case "deploy":
@@ -4530,7 +5031,7 @@ namespace Brinback
         {
             if (m.Msg == WM_HOTKEY && m.WParam.ToInt32() == Id)
             {
-                ThreadPool.QueueUserWorkItem(delegate { try { Front.AllClaude(); } catch (Exception e) { Log.Write("hotkey: " + e.Message); } });
+                ThreadPool.QueueUserWorkItem(delegate { try { History.Around("All Claude to front", () => Front.AllClaude()); } catch (Exception e) { Log.Write("hotkey: " + e.Message); } });
                 return;
             }
             base.WndProc(ref m);
@@ -4694,13 +5195,13 @@ namespace Brinback
             {
                 ThreadPool.QueueUserWorkItem(delegate
                 {
-                    string said = Front.AllClaude();
+                    string said = History.Around("All Claude to front", () => Front.AllClaude());
                     if (said.StartsWith("No ")) App.OnUi(() => icon.ShowBalloonTip(2500, "Brinback", said, ToolTipIcon.None));
                 });
             };
             menu.Items.Add(claude);
             var minimize = new ToolStripMenuItem("Minimize all Claude");
-            minimize.Click += delegate { ThreadPool.QueueUserWorkItem(delegate { try { Front.MinimizeClaude(); } catch (Exception e) { Log.Write("minimize: " + e.Message); } }); };
+            minimize.Click += delegate { ThreadPool.QueueUserWorkItem(delegate { try { History.Around("Minimize all Claude", () => Front.MinimizeClaude()); } catch (Exception e) { Log.Write("minimize: " + e.Message); } }); };
             menu.Items.Add(minimize);
             var gather = new ToolStripMenuItem("Stack all on main screen, unsnapped");
             gather.Click += delegate
@@ -4709,7 +5210,7 @@ namespace Brinback
                         "Stack all on main screen", MessageBoxButtons.OKCancel, MessageBoxIcon.None) != DialogResult.OK) return;
                 ThreadPool.QueueUserWorkItem(delegate
                 {
-                    string said = Gather.Run(null);
+                    string said = History.Around("Stack all on main", () => Gather.Run(null));
                     App.OnUi(() => icon.ShowBalloonTip(3500, "Brinback", said, ToolTipIcon.None));
                 });
             };
@@ -4730,7 +5231,7 @@ namespace Brinback
                     if (grp == null) return;
                     ThreadPool.QueueUserWorkItem(delegate
                     {
-                        var r = Layouts.Deploy(grp);
+                        var r = History.Around("Deploy " + UiFont.Plain(grp.Name), () => Layouts.Deploy(grp));
                         App.OnUi(() => icon.ShowBalloonTip(2500, UiFont.Plain(grp.Name), r.Summary(), ToolTipIcon.None));
                     });
                 };
