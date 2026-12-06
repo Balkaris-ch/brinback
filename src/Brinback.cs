@@ -52,7 +52,7 @@ namespace Brinback
     // compares it with the tag of the latest release.
     static class AppInfo
     {
-        public const string Version = "1.8.3";
+        public const string Version = "1.8.4";
         public const string Repo = "Balkaris-ch/brinback";
     }
 
@@ -5256,6 +5256,44 @@ namespace Brinback
             return why;
         }
 
+        // Runs the download with --version: what it says, or null when it does not answer.
+        // Smart App Control looks up a new program it has not seen before, and that first look can
+        // block it ("An Application Control policy has blocked this file") although a moment later
+        // the same file runs - seen at the 1.8.3 update. So a block is tried again, twice, after a
+        // wait, before the update gives up.
+        internal static int[] BlockedWaits = { 3000, 10000 };
+        internal static Func<string, string> RunVersion = RunVersionNow;
+
+        static string Said(string fresh)
+        {
+            for (int i = 0; ; i++)
+            {
+                try { return RunVersion(fresh); }
+                catch (System.ComponentModel.Win32Exception e)
+                {
+                    if (!Blocked(e) || i >= BlockedWaits.Length) throw;
+                    Log.Write("update: Windows blocked the new version, trying again in " + BlockedWaits[i] / 1000 + " s");
+                    Thread.Sleep(BlockedWaits[i]);
+                }
+            }
+        }
+
+        // ERROR_SYSTEM_INTEGRITY_POLICY_VIOLATION (Smart App Control, App Control for Business).
+        internal static bool Blocked(System.ComponentModel.Win32Exception e)
+        {
+            return e.NativeErrorCode == 4551 || (e.Message ?? "").IndexOf("Application Control policy", StringComparison.OrdinalIgnoreCase) >= 0;
+        }
+
+        static string RunVersionNow(string fresh)
+        {
+            using (var p = Process.Start(new ProcessStartInfo(fresh, "--version") { UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true }))
+            {
+                string said = p.StandardOutput.ReadToEnd().Trim();
+                if (!p.WaitForExit(15000)) { try { p.Kill(); } catch { } return null; }
+                return said;
+            }
+        }
+
         // Returns null when the new copy has been started, otherwise why not. Nothing is touched
         // until the download has passed every check.
         public static string Apply()
@@ -5283,12 +5321,8 @@ namespace Brinback
                     if (sum != assetDigest.Substring(7).ToLowerInvariant()) return Fail("the download does not match the checksum of the release", fresh);
                 }
                 // It has to run, and be the version it claims.
-                string said = "";
-                using (var p = Process.Start(new ProcessStartInfo(fresh, "--version") { UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true }))
-                {
-                    said = p.StandardOutput.ReadToEnd().Trim();
-                    if (!p.WaitForExit(15000)) { try { p.Kill(); } catch { } return Fail("the new version did not answer", fresh); }
-                }
+                string said = Said(fresh);
+                if (said == null) return Fail("the new version did not answer", fresh);
                 if (said != ver) return Fail("the download says it is '" + said + "', not " + ver, fresh);
 
                 try { if (File.Exists(old)) File.Delete(old); } catch { }
@@ -5306,7 +5340,11 @@ namespace Brinback
                 App.Quit();
                 return null;
             }
-            catch (Exception e) { return Fail(e.Message, fresh); }
+            catch (Exception e)
+            {
+                var w = e as System.ComponentModel.Win32Exception;
+                return Fail(w != null && Blocked(w) ? "Windows blocked the new version (Smart App Control) - try Update again in a minute" : e.Message, fresh);
+            }
         }
     }
 
