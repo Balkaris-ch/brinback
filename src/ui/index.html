@@ -385,6 +385,10 @@
   .sres .why { color: var(--signal); font-size: 12px; margin-top: 4px; }
   .sres .sf a { color: var(--paper); cursor: pointer; text-decoration: underline; }
   .sres .sf.warn { color: var(--amber); }
+  /* sessions that are not open: a click opens them in Claude */
+  .sres .sx { padding: 12px 16px 6px; border-top: 1px solid var(--line-2); font: 500 10px/1.3 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--mute-2); }
+  .sres .sr.cl .t span:first-child { opacity: .9; }
+  .sres .sr.cl .open { font: 500 10px/1.3 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--signal); white-space: nowrap; }
   .sres .sf code { display: block; margin-top: 6px; font: 11px/1.4 var(--mono); color: var(--paper); user-select: all; word-break: break-all; }
 
   /* ---------- organize sessions */
@@ -1641,6 +1645,7 @@ async function fetchSearch() {
     sData = Object.assign({ q }, j);
     render();
     if (j.reading) sTimer = setTimeout(fetchSearch, 1500);      // more results as sessions are read
+    else if (j.closedReading && q.length >= 3) sTimer = setTimeout(fetchSearch, 4000);   // and as every conversation is indexed
   } catch (e) { /* the next keystroke tries again */ }
 }
 function hl(text, q) {
@@ -1680,6 +1685,17 @@ function searchRows() {
       why: (r.named ? (r.folder && r.folder.toLowerCase().includes(query) ? "project " + r.folder : "earlier name") : "") +
            (r.hits ? (r.named ? " · " : "") + (r.exact ? "said " + r.hits + "×" : "all words, " + r.hits + "×") : "") })));
 }
+// Sessions that are not open: from the word search, or Claude's pick.
+function closedRows() {
+  if (!query) return [];
+  if (claudeOn()) return sClaude.closed || [];
+  return sData && sData.q === query ? (sData.closed || []) : [];
+}
+function closedWhy(r) {
+  if (r.why) return r.why;
+  return (r.named ? (r.folder && r.folder.toLowerCase().includes(query) ? "project " + r.folder : "name") : "") +
+         (r.hits ? (r.named ? " \u00b7 " : "") + (r.exact ? "said " + r.hits + "\u00d7" : "all words, " + r.hits + "\u00d7") : "");
+}
 function renderSearch() {
   const el = $("#sres"), input = $("#search");
   if (!S || !query || document.activeElement !== input) { el.classList.remove("show"); return; }
@@ -1701,30 +1717,39 @@ function renderSearch() {
       (a.needs ? '<div class="ab need">Waiting on you: ' + hl(a.needs, query) + '</div>' : '');
   };
   const ai = claudeOn(), asking = ai && sClaude.asking;
+  const crow = asking ? [] : closedRows();
+  const indexing = sData && sData.q === query && sData.closedReading && query.length >= 3;
   let foot = "", footCls = "sf";
-  if (asking) foot = esc("Claude is reading the list of your open sessions to pick the ones about \u201c" + sClaude.q + "\u201d \u2026 about ten seconds.");
+  if (asking) foot = esc("Claude is reading your sessions - the open ones, and the closed ones that say it - to pick the ones about \u201c" + sClaude.q + "\u201d \u2026 about ten seconds.");
   else if (ai && sClaude.problem) {
     footCls = "sf warn";
     foot = esc(sClaude.problem) + (sClaude.command ? ' Sign Claude Code in once: run this in a terminal, then ask again.<code>' + esc(sClaude.command) + '</code>' : '') + ' <a data-sback="1">Back to the word matches</a>';
   }
-  else if (ai) foot = (sClaude.note ? esc(sClaude.note) + ' ' : '') + (rows.length ? '' : 'Claude found no open session about that. ') + '<a data-sback="1">Back to the word matches</a>';
+  else if (ai) foot = (sClaude.note ? esc(sClaude.note) + ' ' : '') + (rows.length || crow.length ? '' : 'Claude found no session about that. ') + '<a data-sback="1">Back to the word matches</a>';
   else if (query.length < 2) foot = esc("Type one more letter to search what sessions are about.");
   else if (reading) foot = esc("Reading what was said in your sessions \u2026 " + sData.read + " of " + sData.total + " - more results as they come in.");
-  else if (!rows.length) foot = esc("No window is called that, and no open Claude session talks about it.") + (S.ask ? " Ask Claude, it goes by meaning." : "");
+  else if (indexing) foot = esc("Reading all your sessions, closed ones too \u2026 " + sData.closedRead + " of " + sData.closedTotal + " conversations - more results as they come in.");
+  else if (!rows.length && !crow.length) foot = esc("No window is called that, and no Claude session - open or closed - talks about it.") + (S.ask ? " Ask Claude, it goes by meaning." : "");
   // Everything found at once - and Claude, for what the words alone miss.
   const n = rows.length, many = n > 4 ? "Best 4 side by side" : "Side by side";
   const acts = (n > 1 ? '<button data-sall="front" title="Shift+Enter">Bring all ' + n + ' to front</button>' +
                         '<button data-sall="side" title="On the screen most of them are on. Not saved as a group.">' + many + '</button>' : '') +
                (S.ask && query.length >= 3 && !ai ? '<button class="ai" data-sask="1" title="Ctrl+Enter">Ask Claude what is about this</button>' : '') +
                (asking ? '<button class="ai" disabled>Asking Claude \u2026</button>' : '');
-  const cap = ai && !asking && !sClaude.problem ? 'Claude picked ' + plural(n, "session") + ' about \u201c' + esc(sClaude.about || sClaude.q) + '\u201d'
-            : n ? plural(n, "match", "matches") + ' &middot; click or Enter brings one to the front' : '';
+  const cap = ai && !asking && !sClaude.problem ? 'Claude picked ' + plural(n + crow.length, "session") + ' about \u201c' + esc(sClaude.about || sClaude.q) + '\u201d'
+            : n ? plural(n, "match", "matches") + ' &middot; click or Enter brings one to the front' : crow.length ? 'No open window - ' + plural(crow.length, "closed session") + ' below' : '';
+  // Closed sessions under the open ones: a click opens that session in Claude.
+  const closedHTML = !crow.length ? '' : '<div class="sx">Not open &middot; ' + plural(crow.length, "session") + ' &middot; click to open it in Claude</div>' +
+    crow.map(r => '<div class="sr cl" data-sopen="' + esc(r.key || "") + '" data-scli="' + esc(r.cli || "") + '" title="Opens this session in the Claude app">' +
+      '<div class="t"><span>' + hl(r.title, query) + '</span><span class="open">Open</span></div>' +
+      '<div class="sub">' + esc([r.folder, closedWhy(r), r.archived ? "archived" : "", ago(r.active)].filter(Boolean).join(" \u00b7 ")) + '</div>' +
+      (r.snippet ? '<div class="snip" title="Where it was said">' + hl(r.snippet, query) + '</div>' : '') + '</div>').join("");
   setHTML(el, (cap || acts ? '<div class="sh cap">' + cap + '</div>' : '') + (acts ? '<div class="sact">' + acts + '</div>' : '') +
     (asking ? '' : rows.map((r, i) => '<div class="sr' + (i === sSel ? " on" : "") + '" data-sh="' + r.h + '"><div class="t"><span>' + hl(r.title, query) + '</span>' +
       '<span class="meta">' + esc(r.why) + ' &middot; ' + esc(monName((winByH(r.h) || {}).mon)) + '</span></div>' + sub(r.h) +
       (r.ai ? '<div class="why">' + esc(r.ai) + '</div>' : '') + about(r.h) +
       (r.snippet ? '<div class="snip" title="Where it was said">' + hl(r.snippet, query) + '</div>' : '') + '</div>').join("")) +
-    (foot ? '<div class="' + footCls + '">' + foot + '</div>' : ''));
+    closedHTML + (foot ? '<div class="' + footCls + '">' + foot + '</div>' : ''));
   el.classList.add("show");
 }
 // All of them: on top where they are (the best match on top), or the best four side by side.
@@ -1739,7 +1764,7 @@ async function askClaudeSearch() {
   let j;
   try { j = await act("findAsk", { q }); } catch (e) { j = { problem: e.message }; }
   if (!sClaude || sClaude.q !== q) return;
-  sClaude = { q, about: j.about, results: j.results || null, note: j.note, problem: j.problem, command: j.signIn ? j.command : null };
+  sClaude = { q, about: j.about, results: j.results || null, closed: j.closed || [], note: j.note, problem: j.problem, command: j.signIn ? j.command : null };
   render();
 }
 // Organize's box was asked to show a subject: they come to the front, and the search lists them,
@@ -1763,6 +1788,8 @@ $("#sres").addEventListener("click", e => {
   const all = e.target.closest("[data-sall]"); if (all) { allFromSearch(all.getAttribute("data-sall")); return; }
   if (e.target.closest("[data-sask]")) { askClaudeSearch(); return; }
   if (e.target.closest("[data-sback]")) { sClaude = null; render(); return; }
+  const o = e.target.closest("[data-sopen]");
+  if (o) { run("openSession", { key: o.getAttribute("data-sopen"), cli: o.getAttribute("data-scli") }).catch(() => {}); return; }
   const r = e.target.closest("[data-sh]"); if (r) frontFromSearch(r.getAttribute("data-sh"));
 });
 $("#search").addEventListener("input", e => {

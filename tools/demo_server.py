@@ -83,7 +83,7 @@ ARRANGE = {
   "4": [dict(id="grid", name="Grid 2 x 2", boxes=[[0,0,.5,.5],[.5,0,.5,.5],[0,.5,.5,.5],[.5,.5,.5,.5]]), dict(id="columns", name="Four columns", boxes=[[0,0,.25,1],[.25,0,.25,1],[.5,0,.25,1],[.75,0,.25,1]]),
         dict(id="halfThree", name="Half and three stacked", boxes=[[0,0,.5,1],[.5,0,.5,T],[.5,T,.5,T],[.5,TT,.5,T]])],
 }
-STATE = dict(monitors=M, arrange=ARRANGE, windows=W, groups=G, detected=D, detectedAll=D, claudeFound=True, ask=True, undo="Organize sessions", version="1.8.4", platform="windows",
+STATE = dict(monitors=M, arrange=ARRANGE, windows=W, groups=G, detected=D, detectedAll=D, claudeFound=True, ask=True, undo="Organize sessions", version="1.9.0", platform="windows",
              update=dict(version="1.7.3", working=False, error=None) if "--update" in sys.argv else None,   # shows the Update button
             
              settings=dict(autoRestore=True, startWithWindows=True, keepSnaps=False, hotkey="Ctrl+Alt+Shift+C", hotkeyProblem=None))
@@ -122,7 +122,15 @@ class H(http.server.BaseHTTPRequestHandler):
                     "Mobile app": ("Login screen fixed, build passes", None),
                     "Onboarding docs": ("First two onboarding pages written", None)}
             about = {w["h"]: dict(status=st, needs=nd, cat="blocked" if nd else "completed", last=None) for w in W for t, (st, nd) in last.items() if w["title"] == t}
-            return self.send(200, json.dumps(dict(results=res, about=about, reading=False, read=12, total=12)), "application/json")
+            # Sessions that are not open, made up: Brinback finds them in its text index of every conversation.
+            old = [("local_demo1", "Pitch deck, first draft", "pitch", 9 * 864e5, False, "... first outline of the pitch deck: problem, market, team, ask ..."),
+                   ("local_demo2", "Investor list", "pitch", 31 * 864e5, True, "... the investor list for the pitch, twelve names, warm intros first ..."),
+                   ("local_demo3", "Landing page copy", "site", 4 * 864e5, False, "... landing page copy, hero line and the pricing section ...")]
+            closed = [dict(key=k, cli=None, title=t, folder=f, active=int(time.time() * 1000 - age), archived=arc, hits=s.lower().count(q.split()[0]), exact=q in s.lower(), named=False, snippet=s, why=None)
+                      for k, t, f, age, arc, s in old if q and len(q) > 2 and all(x in s.lower() for x in q.split())]
+            return self.send(200, json.dumps(dict(results=res, about=about, reading=False, read=12, total=12, closed=closed, closedReading=False, closedRead=40, closedTotal=40)), "application/json")
+        if op == "openSession":
+            return self.send(200, json.dumps(dict(ok=True, message="Demo: this would open the session in Claude.")), "application/json")
         if op == "setRules":
             RULES.clear(); RULES.update(body.get("rules") or {})
             return self.send(200, json.dumps(dict(ok=True)), "application/json")
@@ -130,7 +138,8 @@ class H(http.server.BaseHTTPRequestHandler):
             # Claude's pick of the sessions about a subject, made up
             picks = [("Pitch outline", "the deck itself, market slide"), ("Market research", "market sizing for the pitch"), ("Interview notes", "customer quotes for the deck")]
             res = [dict(h=w["h"], title=w["title"], why=why) for t, why in picks for w in W if w["title"] == t]
-            out = dict(about="the investor pitch", results=res, note="")
+            out = dict(about="the investor pitch", results=res, note="",
+                       closed=[dict(key="local_demo1", cli=None, title="Pitch deck, first draft", folder="pitch", active=int(time.time() * 1000 - 9 * 864e5), archived=False, hits=4, exact=True, named=False, snippet=None, why="the first outline of the deck")])
             return self.send(200, json.dumps(out if op == "findAsk" else dict(show=out)), "application/json")
         if op == "organizeAsk":   # what Claude would make of the sentence, made up
             RULES.clear(); RULES.update(dict(said=body.get("say"), keep=True, extras=["Top right"], areas=[

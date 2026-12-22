@@ -86,16 +86,25 @@ other app's windows too.
   stands: the line the Claude app keeps on what its last turn did, and in amber what it is waiting
   on you for (or, where the app kept no such line, the start of Claude's last answer). A click or Enter brings it to the front, and a green
   frame closes in on it on the screen it is on, so the eye finds it. Brinback reads what was typed and answered in each open session
-  from the Claude app's own files on your computer, in the background, keeping it in memory only:
-  no tool output, nothing written anywhere, nothing sent anywhere.
+  from the Claude app's own files on your computer, in the background.
+- **Closed sessions too.** Under the open ones, the search lists sessions that are not open -
+  every session the Claude app has, and conversations run in a terminal - where it was said, or
+  whose name or project has it, with the line where it was said and when the session was last
+  used. A click opens it in the Claude app. For this Brinback keeps one text file of every
+  conversation in its own folder (`text\all.txt`): what was typed and answered, and the short
+  parts of Claude's tool calls - commands, web addresses, file names - so a site you only had
+  Claude open is found too. No tool output. It is built once in the background (a few minutes
+  the first time), then only what is new is added. Nothing is sent anywhere.
 - **Everything on a subject at once.** *Bring all to front* (or Shift+Enter) puts every result on
   top where it is, the best match on top, each with the green frame. *Side by side* puts up to
   four of them next to each other on the screen most of them are on - a view to work in, not a
   group: *Keep snap groups* leaves it alone, and Deploy or Bring to front of a group puts its
   windows back. *Ask Claude* (or Ctrl+Enter) picks the sessions by what they are about rather
   than by the words, so a session on the checkout page turns up for "the shop" - or say it in
-  Organize sessions: "show me everything about the website". Claude is sent what you typed and one
-  line per open session, as below.
+  Organize sessions: "show me everything about the website". Claude is sent what you typed, one
+  line per open session as below, how often the words you typed come up in each, and the closed
+  sessions where they come up most. A session that says a rare word of what you typed - a web
+  address, a client's name - is listed even if Claude leaves it out.
 - **Organize sessions.** Groups your open Claude sessions by what they are about - what was said
   in them, their names, their project folder - two to four to a group, and shows you the plan
   first. Every group fills its screen with nothing left empty: two side by side, three as the
