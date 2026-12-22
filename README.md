@@ -85,7 +85,9 @@ other app's windows too.
   untouched shows in amber, likely one to close. Every Claude result also says where that session
   stands: the line the Claude app keeps on what its last turn did, and in amber what it is waiting
   on you for (or, where the app kept no such line, the start of Claude's last answer). A click or Enter brings it to the front, and a green
-  frame closes in on it on the screen it is on, so the eye finds it. Brinback reads what was typed and answered in each open session
+  frame closes in on it on the screen it is on, so the eye finds it. A session that is in a group
+  has a *Bring group* button on the right (or Alt+Enter): the whole group comes up with it, the
+  found session framed in green. Brinback reads what was typed and answered in each open session
   from the Claude app's own files on your computer, in the background.
 - **Closed sessions too.** Under the open ones, the search lists sessions that are not open -
   every session the Claude app has, and conversations run in a terminal - where it was said, or

@@ -52,7 +52,7 @@ namespace Brinback
     // compares it with the tag of the latest release.
     static class AppInfo
     {
-        public const string Version = "1.9.0";
+        public const string Version = "1.9.1";
         public const string Repo = "Balkaris-ch/brinback";
     }
 
@@ -5466,7 +5466,13 @@ namespace Brinback
                     Group g;
                     lock (Store.Gate) g = Store.Find(S(b, "id"));
                     if (g == null) return Fail(404, "No such group.");
-                    return Ok(Front.Group(g));
+                    string said = Front.Group(g);
+                    // From the search: the session that was found gets the green frame, so the eye
+                    // finds it among the group's windows.
+                    long ph;
+                    if (long.TryParse(S(b, "pulse") ?? "", out ph) && ph != 0)
+                        ThreadPool.QueueUserWorkItem(_ => { try { Front.Pulse(ph); } catch (Exception e) { Log.Write("pulse: " + e.Message); } });
+                    return Ok(said);
                 }
                 case "minimize":
                 {
