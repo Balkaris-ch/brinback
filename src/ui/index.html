@@ -876,7 +876,9 @@ function unionOutline(rects) {
 // screen's name, and one chip per group on it, front to back. The first map drew all screens
 // edge to edge with names inside them - two groups on one screen put their labels on top of each
 // other, and a screen's name sat on the screen below it. Headers live in the gaps instead.
-const HEAD = 30, GAP_X = 12, GAP_Y = 6;
+// 1.9.2: wider gaps - with 6px a screen in the top row sat right on the tabs of the row under it,
+// and a group's frame ran over the edge of its screen into the next one.
+const HEAD = 30, GAP_X = 20, GAP_Y = 18;
 
 // Gaps only between screens that sit next to each other: a screen moves right by one gap for
 // each screen in the chain to its left that shares part of its height, and down by one header
@@ -1100,7 +1102,8 @@ function renderStage() {
     // ---- the group layers: one frame behind each group's windows on this screen
     let paths = "";
     const pad = 5;
-    const frame = rs => rs.map(r => ({ l: r.l - pad, t: r.t - pad, r: r.r + pad, b: r.b + pad }));
+    // A group's frame stays inside its screen: past the edge it ran over the neighbour's tabs.
+    const frame = rs => rs.map(r => ({ l: Math.max(1, r.l - pad), t: Math.max(1, r.t - pad), r: Math.min(cd.w - 1, r.r + pad), b: Math.min(cd.h - 1, r.b + pad) }));
     for (const gr of S.groups) {
       const fromSlots = view.kind === "group" && view.id === gr.id;
       const rs = [];
