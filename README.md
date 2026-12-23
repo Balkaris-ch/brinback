@@ -167,9 +167,11 @@ other app's windows too.
   afterwards is never fought.
 - **Shows it on your screens.** *Show on screen* draws a group's slots on the real monitors
   with the window names, for six seconds.
-- **Handles what is missing.** A window that is not open is drawn dashed. *Open* opens that
-  Claude session again, and with Auto on the group puts it back in its place. Or *replace* it:
-  put any other open window in that place; the slot keeps its position and size.
+- **Handles what is missing.** A window that is not open is drawn dashed. *Open* opens it
+  again and the window goes into its place: a Claude session in Claude, a Chrome, Edge or Brave
+  window with the tabs it had, any other app by its program (the ChatGPT app opens on the chat it
+  showed last). The tabs come from the browser's own session files, which Brinback only reads.
+  Or *replace* it: put any other open window in that place; the slot keeps its position and size.
 - **Update positions.** Rearranged a group and like it better? *Update positions*.
 - **Keeps itself up to date.** When a newer release is out, *Update available* shows in the
   header and in the tray menu. One click downloads it, checks it and restarts, and an open

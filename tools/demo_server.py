@@ -54,18 +54,23 @@ for w in W: w["working"] = w["title"] in ("Interview notes", "Billing", "Onboard
 def slots(ws, missing=(), shape=Q, mon=None, layout=True):
     out = []
     for k, w in enumerate(ws):
-        out.append(dict(i=k, title=w["title"], savedTitle=w["title"], sessionId=None, process=w["process"], x=w["x"], y=w["y"], w=w["w"], h2=w["h2"],
+        out.append(dict(i=k, title=w["title"], savedTitle=w["title"], sessionId=None, process=w["process"], kind="claude" if w["process"] == "claude" else "app", tabs=0, x=w["x"], y=w["y"], w=w["w"], h2=w["h2"],
                         max=False, z=k, mon=w["mon"], open=True, h=w["h"], layout=layout, zone="layout" if layout else None))
     for t in missing:
+        t, proc, tabs = t if isinstance(t, tuple) else (t, "claude", 0)
+        kind = "claude" if proc == "claude" else "browser" if proc in ("chrome", "msedge") else "app"
         k = len(out); fx, fy, fw, fh = shape[k]; m = MON[mon]
-        out.append(dict(i=k, title=t, savedTitle=t, sessionId=None, process="claude", x=m["x"] + round(fx * m["w"]) - 7, y=m["y"] + round(fy * m["h"]),
+        out.append(dict(i=k, title=t, savedTitle=t, sessionId=None, process=proc, kind=kind, tabs=tabs, x=m["x"] + round(fx * m["w"]) - 7, y=m["y"] + round(fy * m["h"]),
                         w=round(fw * m["w"]) + 14, h2=round(fh * m["h"]) + 7, max=False, z=k, mon=mon, open=False, h=None, layout=layout, zone="layout" if layout else None))
     return out
 
 G = [dict(id="web", name="Website", auto=True, saved="21 Nov 09:20", snap=False, slots=slots(web)),
      dict(id="res", name="Research", auto=True, saved="21 Nov 10:05", snap=False, slots=slots(res)),
      dict(id="core", name="Platform", auto=True, saved="20 Nov 18:02", snap=False, slots=slots(core, missing=("Load testing",), mon=2)),
-     dict(id="ops", name="Operations", auto=False, saved="19 Nov 16:40", snap=False, slots=slots(ops))]
+     dict(id="ops", name="Operations", auto=False, saved="19 Nov 16:40", snap=False, slots=slots(ops)),
+     # Not open at all: a Chrome window with its tabs, and the ChatGPT app.
+     dict(id="web2", name="Browsing", auto=True, saved="18 Nov 11:12", snap=False,
+          slots=slots([], missing=(("Pricing research - Google Chrome", "chrome", 7), ("ChatGPT", "ChatGPT", 0)), shape=H2, mon=3, layout=False))]
 for g in G: g["open"] = sum(s["open"] for s in g["slots"])
 
 def det(key, mon, kind, ws, saved=None, hidden=False):
@@ -83,7 +88,7 @@ ARRANGE = {
   "4": [dict(id="grid", name="Grid 2 x 2", boxes=[[0,0,.5,.5],[.5,0,.5,.5],[0,.5,.5,.5],[.5,.5,.5,.5]]), dict(id="columns", name="Four columns", boxes=[[0,0,.25,1],[.25,0,.25,1],[.5,0,.25,1],[.75,0,.25,1]]),
         dict(id="halfThree", name="Half and three stacked", boxes=[[0,0,.5,1],[.5,0,.5,T],[.5,T,.5,T],[.5,TT,.5,T]])],
 }
-STATE = dict(monitors=M, arrange=ARRANGE, windows=W, groups=G, detected=D, detectedAll=D, claudeFound=True, ask=True, undo="Organize sessions", version="1.9.3", platform="windows",
+STATE = dict(monitors=M, arrange=ARRANGE, windows=W, groups=G, detected=D, detectedAll=D, claudeFound=True, ask=True, undo="Organize sessions", version="1.9.4", platform="windows",
              update=dict(version="1.7.3", working=False, error=None) if "--update" in sys.argv else None,   # shows the Update button
             
              settings=dict(autoRestore=True, startWithWindows=True, keepSnaps=False, hotkey="Ctrl+Alt+Shift+C", hotkeyProblem=None))
@@ -130,7 +135,9 @@ class H(http.server.BaseHTTPRequestHandler):
                       for k, t, f, age, arc, s in old if q and len(q) > 2 and all(x in s.lower() for x in q.split())]
             return self.send(200, json.dumps(dict(results=res, about=about, reading=False, read=12, total=12, closed=closed, closedReading=False, closedRead=40, closedTotal=40)), "application/json")
         if op == "openSlot":
-            return self.send(200, json.dumps(dict(ok=True, message="Demo: this would open the session in Claude, and the group puts it back in its place.")), "application/json")
+            sl = next((g["slots"][body.get("index", 0)] for g in G if g["id"] == body.get("id")), None)
+            what = "start ChatGPT" if sl and sl["process"] == "ChatGPT" else "open the Chrome window with its 7 tabs" if sl and sl["kind"] == "browser" else "open the session in Claude"
+            return self.send(200, json.dumps(dict(ok=True, message="Demo: this would " + what + ", and the window goes into its place.")), "application/json")
         if op == "openSession":
             return self.send(200, json.dumps(dict(ok=True, message="Demo: this would open the session in Claude.")), "application/json")
         if op == "setRules":

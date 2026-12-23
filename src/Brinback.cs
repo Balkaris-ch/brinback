@@ -52,7 +52,7 @@ namespace Brinback
     // compares it with the tag of the latest release.
     static class AppInfo
     {
-        public const string Version = "1.9.3";
+        public const string Version = "1.9.4";
         public const string Repo = "Balkaris-ch/brinback";
     }
 
@@ -100,6 +100,7 @@ namespace Brinback
         [DllImport("kernel32.dll")] public static extern IntPtr OpenProcess(uint access, bool inherit, uint pid);
         [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern bool QueryFullProcessImageName(IntPtr h, int flags, StringBuilder name, ref int size);
         [DllImport("kernel32.dll")] public static extern bool CloseHandle(IntPtr h);
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern int GetApplicationUserModelId(IntPtr h, ref uint length, StringBuilder id);
         [DllImport("kernel32.dll")] public static extern uint GetTickCount();
         [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
         [DllImport("kernel32.dll", SetLastError = true)] public static extern bool SetHandleInformation(IntPtr h, uint mask, uint flags);
@@ -136,7 +137,7 @@ namespace Brinback
 
     class Win
     {
-        public long Handle; public string Title; public string Process; public string Class;
+        public long Handle; public string Title; public string Process; public string Class; public uint Pid;
         public int X, Y, W, H;          // GetWindowRect - what SetWindowPos takes back
         public int VX, VY, VW, VH;      // DWM frame - what you actually see
         public bool Min, Max; public int Z; public int Mon = -1;
@@ -256,7 +257,7 @@ namespace Brinback
                 if (IsUiWindow(title, pn)) return true;
 
                 var w = new Win();
-                w.Handle = h.ToInt64(); w.Title = title; w.Process = pn; w.Class = c;
+                w.Handle = h.ToInt64(); w.Title = title; w.Process = pn; w.Class = c; w.Pid = pid;
                 w.Min = N.IsIconic(h); w.Max = N.IsZoomed(h); w.Z = z++;
                 w.Snapped = !w.Min && !w.Max && N.IsArranged(h);
                 N.RECT r;
@@ -825,6 +826,352 @@ namespace Brinback
                 why = "UI Automation: " + e.Message;
                 Log.Write("snap group: " + e.GetType().Name + " at " + (e.StackTrace ?? "").Split((char)10).FirstOrDefault());
                 return false;
+            }
+        }
+    }
+
+    // ============================================================ opening what is not open
+
+    // A group member that is not open can be opened again: a Claude session by its id (see the
+    // openSlot action), a browser window with the tabs it had, any other app by the program it
+    // ran. Chrome, Edge and Brave keep every window's tabs in their session files
+    // (<profile>\Sessions\Session_*, the "SNSS" format: a log of commands). The file being
+    // written is locked; the ones before it are not, and they hold each window's tabs - also of
+    // a window closed since, up to the moment it closed. Brinback only reads them.
+    static class Reopen
+    {
+        class Browser { public string Process, Data, Name; }
+        static readonly Browser[] Browsers = {
+            new Browser { Process = "chrome", Data = @"Google\Chrome\User Data", Name = "Chrome" },
+            new Browser { Process = "msedge", Data = @"Microsoft\Edge\User Data", Name = "Edge" },
+            new Browser { Process = "brave", Data = @"BraveSoftware\Brave-Browser\User Data", Name = "Brave" } };
+        static Browser BrowserOf(string process) { return Browsers.FirstOrDefault(b => string.Equals(b.Process, process, StringComparison.OrdinalIgnoreCase)); }
+        public static bool IsBrowser(string process) { return BrowserOf(process) != null; }
+        // Tests point these at a scratch folder and a file, so nothing real is read or started.
+        static string Root { get { return Environment.GetEnvironmentVariable("BRINBACK_BROWSER_DATA") ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData); } }
+        static readonly string OpenLog = Environment.GetEnvironmentVariable("BRINBACK_OPEN_LOG");
+
+        // What a slot needs to open its window again, taken while the window is open.
+        public static void Fill(Slot s, Win w)
+        {
+            if (w.IsClaude || w.Pid == 0) return;
+            s.Exe = ExeOf(w.Pid); s.App = AppOf(w.Pid);
+            var b = BrowserOf(w.Process);
+            if (b == null) return;
+            var found = Find(b, w.Title);
+            if (found != null) { s.Tabs = found.Urls; s.Profile = found.Profile; }
+        }
+
+        public static string Kind(Slot s)
+        {
+            if (string.Equals(s.Process, Win.ClaudeProcess, StringComparison.OrdinalIgnoreCase) || !string.IsNullOrEmpty(s.SessionId)) return "claude";
+            if (IsBrowser(s.Process)) return "browser";
+            if (!string.IsNullOrEmpty(s.App) || !string.IsNullOrEmpty(s.Exe) || !string.IsNullOrEmpty(s.Process)) return "app";
+            return null;
+        }
+
+        // Starts what the slot ran. said is what to tell the person, either way.
+        public static bool Launch(Slot s, out string said)
+        {
+            var b = BrowserOf(s.Process);
+            if (b != null)
+            {
+                List<string> urls = s.Tabs; string profile = s.Profile;
+                var now = Find(b, s.Title);                 // what the browser wrote down last, if it knows the window
+                if (now != null && now.Urls.Count > 0) { urls = now.Urls; profile = now.Profile; }
+                if (urls == null || urls.Count == 0)
+                {
+                    said = "Brinback does not know the tabs of this " + b.Name + " window. In " + b.Name + ", Ctrl+Shift+T or History > Recently closed brings a closed window back.";
+                    return false;
+                }
+                var args = new StringBuilder();
+                if (!string.IsNullOrEmpty(profile) && Regex.IsMatch(profile, @"^[A-Za-z0-9 _-]{1,40}$")) args.Append("--profile-directory=\"" + profile + "\" ");
+                args.Append("--new-window");
+                int n = 0;
+                foreach (var u in urls)
+                {
+                    if (args.Length + u.Length > 30000) break;           // the longest command line Windows takes
+                    args.Append(" \"" + u.Replace("\"", "%22") + "\""); n++;
+                }
+                string exe = Existing(s.Exe) ?? AppPath(b.Process + ".exe") ?? Running(b.Process) ?? b.Process + ".exe";
+                if (!Start(exe, args.ToString(), out said)) return false;
+                said = "Opening the " + b.Name + " window with its " + n + (n == 1 ? " tab" : " tabs") + " \u2026";
+                return true;
+            }
+            string app = s.App, exe2 = Existing(s.Exe);
+            if (app == null && exe2 == null && !string.IsNullOrEmpty(s.Process))
+            {
+                // Saved before Brinback kept the program: another window of it may still be open.
+                foreach (var p in SafeProcesses(s.Process)) { app = AppOf((uint)p); exe2 = Existing(ExeOf((uint)p)); if (app != null || exe2 != null) break; }
+            }
+            string name = string.IsNullOrEmpty(s.Process) ? "it" : s.Process;
+            bool started;
+            if (app != null) started = Start("explorer.exe", "shell:AppsFolder\\" + app, out said);
+            else if (exe2 != null) started = Start(exe2, "", out said);
+            else { said = "Brinback does not know which program this window was. Open it yourself, or replace it with an open window."; return false; }
+            if (!started) return false;
+            said = "Starting " + name + " \u2026" + (string.Equals(name, "ChatGPT", StringComparison.OrdinalIgnoreCase) ? " It opens on the chat it showed last - Brinback cannot pick a chat in it." : "");
+            return true;
+        }
+
+        static bool Start(string exe, string args, out string said)
+        {
+            said = null;
+            if (OpenLog != null) { File.AppendAllText(OpenLog, exe + " | " + args + "\n"); return true; }
+            try { Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = true }); return true; }
+            catch (Exception e) { said = "It did not start: " + e.Message; return false; }
+        }
+
+        static string Existing(string path) { return !string.IsNullOrEmpty(path) && File.Exists(path) ? path : null; }
+
+        static string AppPath(string exe)
+        {
+            foreach (var hive in new[] { Registry.CurrentUser, Registry.LocalMachine })
+                try
+                {
+                    using (var k = hive.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\" + exe))
+                        if (k != null) { var v = Existing(k.GetValue("") as string); if (v != null) return v; }
+                }
+                catch { }
+            return null;
+        }
+
+        static string Running(string process)
+        {
+            foreach (var p in SafeProcesses(process)) { var e = Existing(ExeOf((uint)p)); if (e != null) return e; }
+            return null;
+        }
+
+        static List<int> SafeProcesses(string name)
+        {
+            var res = new List<int>();
+            try { foreach (var p in Process.GetProcessesByName(name)) { res.Add(p.Id); p.Dispose(); } } catch { }
+            return res;
+        }
+
+        static string ExeOf(uint pid)
+        {
+            IntPtr h = N.OpenProcess(0x1000, false, pid);          // PROCESS_QUERY_LIMITED_INFORMATION
+            if (h == IntPtr.Zero) return null;
+            try { var sb = new StringBuilder(1024); int n = sb.Capacity; return N.QueryFullProcessImageName(h, 0, sb, ref n) ? sb.ToString() : null; }
+            finally { N.CloseHandle(h); }
+        }
+
+        // A Store app (ChatGPT is one) cannot be started by its program file, only by its app id.
+        static string AppOf(uint pid)
+        {
+            IntPtr h = N.OpenProcess(0x1000, false, pid);
+            if (h == IntPtr.Zero) return null;
+            try
+            {
+                uint n = 256; var sb = new StringBuilder((int)n);
+                if (N.GetApplicationUserModelId(h, ref n, sb) != 0) return null;
+                string id = sb.ToString();
+                return Regex.IsMatch(id, @"^[A-Za-z0-9._-]{1,200}![A-Za-z0-9._-]{1,100}$") ? id : null;
+            }
+            catch { return null; }
+            finally { N.CloseHandle(h); }
+        }
+
+        // ---------------------------------------------------------------- browser session files
+
+        public class BWin { public string Profile, Front; public bool Closed; public List<string> Urls = new List<string>(); }
+        class Parsed { public long Len; public DateTime At; public List<BWin> Wins; }
+        static readonly Dictionary<string, Parsed> parsed = new Dictionary<string, Parsed>();
+        static readonly object gate = new object();
+
+        // The window whose front tab gave this window title, from the newest session file that has it.
+        static BWin Find(Browser b, string title)
+        {
+            if (string.IsNullOrWhiteSpace(title)) return null;
+            string dir = Path.Combine(Root, b.Data);
+            if (!Directory.Exists(dir)) return null;
+            var files = new List<KeyValuePair<string, FileInfo>>();
+            try
+            {
+                foreach (var p in Directory.GetDirectories(dir))
+                {
+                    string sd = Path.Combine(p, "Sessions");
+                    if (Directory.Exists(sd)) foreach (var f in new DirectoryInfo(sd).GetFiles("Session_*")) files.Add(new KeyValuePair<string, FileInfo>(Path.GetFileName(p), f));
+                }
+            }
+            catch { return null; }
+            foreach (var kv in files.OrderByDescending(x => x.Value.LastWriteTimeUtc))
+            {
+                var wins = Parse(kv.Value, kv.Key);
+                if (wins == null) continue;
+                BWin best = null; int top = 0;
+                foreach (var w in wins)
+                {
+                    int sc = Score(w.Front, title);
+                    if (sc > top && w.Urls.Count > 0) { best = w; top = sc; }
+                }
+                if (best != null) return best;
+            }
+            return null;
+        }
+
+        // A browser window is titled by its front tab: "Tab - Google Chrome", "Tab and 3 more
+        // pages - Personal - Microsoft Edge", "Tab - Audio playing - Google Chrome".
+        static int Score(string front, string title)
+        {
+            if (string.IsNullOrEmpty(front) || front.Length < 3) return 0;
+            if (title == front) return 3;
+            if (title.StartsWith(front + " - ", StringComparison.Ordinal)) return 2;
+            if (title.StartsWith(front + " and ", StringComparison.Ordinal)) return 1;
+            return 0;
+        }
+
+        static List<BWin> Parse(FileInfo f, string profile)
+        {
+            lock (gate)
+            {
+                Parsed p;
+                if (parsed.TryGetValue(f.FullName, out p) && p.Len == f.Length && p.At == f.LastWriteTimeUtc) return p.Wins;
+            }
+            byte[] b;
+            try
+            {
+                using (var fs = new FileStream(f.FullName, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    if (fs.Length > 64L << 20) return null;
+                    b = new byte[fs.Length]; int n = 0;
+                    while (n < b.Length) { int r = fs.Read(b, n, b.Length - n); if (r <= 0) break; n += r; }
+                }
+            }
+            catch { return null; }                                       // the one being written is locked
+            List<BWin> wins = null;
+            try { wins = Snss(b, profile); } catch (Exception e) { Log.Write("reopen: a browser session file is unreadable - " + e.Message); }
+            lock (gate) parsed[f.FullName] = new Parsed { Len = f.Length, At = f.LastWriteTimeUtc, Wins = wins };
+            return wins;
+        }
+
+        static int I4(byte[] b, int o) { return BitConverter.ToInt32(b, o); }
+
+        // Replays the command log: which tab is in which window at which place, each tab's pages
+        // and which one it shows, and the windows closed on the way, as they were when they closed.
+        public static List<BWin> Snss(byte[] b, string profile)
+        {
+            if (b.Length < 8 || b[0] != 'S' || b[1] != 'N' || b[2] != 'S' || b[3] != 'S') return null;
+            var tabWin = new Dictionary<int, int>(); var tabIx = new Dictionary<int, int>(); var sel = new Dictionary<int, int>();
+            var winSel = new Dictionary<int, int>(); var gone = new HashSet<int>(); var closed = new HashSet<int>();
+            var nav = new Dictionary<int, Dictionary<int, KeyValuePair<string, string>>>();
+            var res = new List<BWin>();
+            int o = 8;
+            while (o + 3 <= b.Length)
+            {
+                int size = BitConverter.ToUInt16(b, o); o += 2;
+                if (size == 0 || o + size > b.Length) break;
+                int id = b[o], p = o + 1, end = o + size; o = end;
+                try
+                {
+                    switch (id)
+                    {
+                        case 0: if (end - p >= 8) tabWin[I4(b, p + 4)] = I4(b, p); break;      // a tab's window
+                        case 2: if (end - p >= 8) tabIx[I4(b, p)] = I4(b, p + 4); break;       // its place in it
+                        case 6:                                                                 // a page of a tab
+                        {
+                            int q = p + 4;                                                      // past the pickle's size
+                            if (q + 12 > end) break;
+                            int tab = I4(b, q), ix = I4(b, q + 4), n = I4(b, q + 8); q += 12;
+                            if (n < 0 || q + n > end) break;
+                            string url = Encoding.UTF8.GetString(b, q, n); q += (n + 3) & ~3;
+                            string title = "";
+                            if (q + 4 <= end) { int m = I4(b, q); q += 4; if (m >= 0 && q + 2 * m <= end) title = Encoding.Unicode.GetString(b, q, 2 * m); }
+                            Dictionary<int, KeyValuePair<string, string>> d;
+                            if (!nav.TryGetValue(tab, out d)) nav[tab] = d = new Dictionary<int, KeyValuePair<string, string>>();
+                            d[ix] = new KeyValuePair<string, string>(url, title);
+                            break;
+                        }
+                        case 7: if (end - p >= 8) sel[I4(b, p)] = I4(b, p + 4); break;          // the page a tab shows
+                        case 8: if (end - p >= 8) winSel[I4(b, p)] = I4(b, p + 4); break;       // the tab a window shows
+                        case 16: if (end - p >= 4) gone.Add(I4(b, p)); break;                   // tab closed
+                        case 17:                                                                // window closed
+                            if (end - p >= 4) { int w = I4(b, p); res.Add(Window(w, true, profile, tabWin, tabIx, sel, winSel, gone, nav)); closed.Add(w); }
+                            break;
+                    }
+                }
+                catch (ArgumentException) { }
+            }
+            foreach (var w in tabWin.Values.Distinct().ToList())
+                if (!closed.Contains(w)) res.Add(Window(w, false, profile, tabWin, tabIx, sel, winSel, gone, nav));
+            return res;
+        }
+
+        static BWin Window(int w, bool closed, string profile, Dictionary<int, int> tabWin, Dictionary<int, int> tabIx, Dictionary<int, int> sel,
+            Dictionary<int, int> winSel, HashSet<int> gone, Dictionary<int, Dictionary<int, KeyValuePair<string, string>>> nav)
+        {
+            var bw = new BWin { Profile = profile, Closed = closed };
+            int front; if (!winSel.TryGetValue(w, out front)) front = 0;
+            var tabs = tabWin.Where(kv => kv.Value == w && !gone.Contains(kv.Key)).Select(kv => kv.Key)
+                .OrderBy(t => { int i; return tabIx.TryGetValue(t, out i) ? i : int.MaxValue; }).ToList();
+            foreach (var t in tabs)
+            {
+                Dictionary<int, KeyValuePair<string, string>> d;
+                if (!nav.TryGetValue(t, out d) || d.Count == 0) continue;
+                int s; if (!sel.TryGetValue(t, out s) || !d.ContainsKey(s)) s = d.Keys.Max();
+                var page = d[s];
+                int at; bool isFront = tabIx.TryGetValue(t, out at) && at == front;
+                if (isFront || bw.Front == null) bw.Front = page.Value;
+                if (Regex.IsMatch(page.Key, "^(https?|file)://", RegexOptions.IgnoreCase) && page.Key.Length <= 4096 && bw.Urls.Count < 100) bw.Urls.Add(page.Key);
+            }
+            return bw;
+        }
+
+        // ---------------------------------------------------------------- putting it in its place
+
+        class Expect { public string Process, GroupId, Want; public int Index; public DateTime Until; public HashSet<long> Before; }
+        static readonly List<Expect> expected = new List<Expect>();
+        static readonly Dictionary<long, KeyValuePair<Expect, DateTime>> settling = new Dictionary<long, KeyValuePair<Expect, DateTime>>();
+
+        // After Open: the first new window of that program (for Claude, with that session's title)
+        // goes into the slot, whether or not the group puts its windows back by itself.
+        public static void Wait(string groupId, int index, string process, string want)
+        {
+            var before = new HashSet<long>(Desk.List(Desk.Monitors()).Select(w => w.Handle));
+            lock (expected)
+            {
+                expected.RemoveAll(x => x.GroupId == groupId && x.Index == index);
+                expected.Add(new Expect { GroupId = groupId, Index = index, Process = process, Want = want, Before = before, Until = DateTime.Now.AddSeconds(60) });
+            }
+        }
+
+        // Called with every window list of the auto-restore tick; seen is the windows it is done with.
+        public static void Tick(List<Win> open, HashSet<long> seen)
+        {
+            var now = DateTime.Now;
+            List<Expect> exp;
+            lock (expected) { expected.RemoveAll(x => now > x.Until); exp = expected.ToList(); }
+            foreach (var w in open)
+            {
+                if (exp.Count == 0) break;
+                var x = exp.FirstOrDefault(e => !e.Before.Contains(w.Handle) && string.Equals(e.Process, w.Process, StringComparison.OrdinalIgnoreCase) && (e.Want == null || e.Want == w.Title));
+                if (x == null) continue;
+                exp.Remove(x); lock (expected) expected.Remove(x);
+                Slot s = null; string name = null;
+                lock (Store.Gate) { var g = Store.Find(x.GroupId); if (g != null && x.Index < g.Slots.Count) { s = g.Slots[x.Index]; name = g.Name; } }
+                if (s == null) continue;
+                Desk.Place(w.Handle, s.X, s.Y, s.W, s.H, s.Max);
+                seen.Add(w.Handle);
+                if (!w.IsClaude) lock (settling) settling[w.Handle] = new KeyValuePair<Expect, DateTime>(x, now.AddSeconds(20));
+                Log.Write("open: a window that was not open went into its place in " + name);
+            }
+            // A browser window's title is its front tab's, which loads after the window opens: the
+            // slot takes the title it settles on, so the group knows the window from then on.
+            List<KeyValuePair<long, KeyValuePair<Expect, DateTime>>> st;
+            lock (settling) st = settling.ToList();
+            foreach (var kv in st)
+            {
+                var w = open.FirstOrDefault(x => x.Handle == kv.Key);
+                if (w == null || now > kv.Value.Value) { lock (settling) settling.Remove(kv.Key); continue; }
+                if (string.IsNullOrWhiteSpace(w.Title)) continue;
+                lock (Store.Gate)
+                {
+                    var g = Store.Find(kv.Value.Key.GroupId);
+                    if (g == null || kv.Value.Key.Index >= g.Slots.Count) continue;
+                    var s = g.Slots[kv.Value.Key.Index];
+                    if (s.Title != w.Title) { s.Title = w.Title; Store.Save(); }
+                }
             }
         }
     }
@@ -3062,6 +3409,8 @@ namespace Brinback
     {
         public string SessionId; public string Title; public string Process;
         public int X, Y, W, H; public bool Max; public int Z;
+        // To open it again when it is not open: the program, a Store app's id, a browser window's tabs.
+        public string Exe; public string App; public string Profile; public List<string> Tabs;
     }
 
     class Group
@@ -3944,6 +4293,7 @@ namespace Brinback
                 var s = new Slot();
                 s.Title = w.Title; s.Process = w.Process;
                 if (w.IsClaude && bySession.ContainsKey(w.Title)) s.SessionId = bySession[w.Title];
+                try { Reopen.Fill(s, w); } catch (Exception e) { Log.Write("reopen: " + e.Message); }
                 s.X = w.X; s.Y = w.Y; s.W = w.W; s.H = w.H; s.Max = w.Max; s.Z = w.Z;
                 slots.Add(s);
             }
@@ -4348,6 +4698,7 @@ namespace Brinback
             var alive = new HashSet<long>(open.Select(w => w.Handle));
             done.RemoveWhere(h => !alive.Contains(h));
             foreach (var h in pending.Keys.Where(h => !alive.Contains(h)).ToList()) pending.Remove(h);
+            try { Reopen.Tick(open, done); } catch (Exception e) { Log.Write("open: " + e.Message); }
 
             List<Group> groups;
             lock (Store.Gate)
@@ -5075,7 +5426,7 @@ namespace Brinback
                         { "open", states.Count(s => s.Window != null) },
                         { "slots", states.Select(s => (object)new Dictionary<string, object> {
                             { "i", s.Index }, { "title", s.Title }, { "savedTitle", s.Slot.Title }, { "sessionId", s.Slot.SessionId },
-                            { "process", s.Slot.Process },
+                            { "process", s.Slot.Process }, { "kind", Reopen.Kind(s.Slot) }, { "tabs", s.Slot.Tabs != null ? s.Slot.Tabs.Count : 0 },
                             { "x", s.Slot.X }, { "y", s.Slot.Y }, { "w", s.Slot.W }, { "h2", s.Slot.H }, { "max", s.Slot.Max }, { "z", s.Slot.Z },
                             { "mon", s.Mon }, { "open", s.Window != null }, { "h", s.Window != null ? s.Window.Handle.ToString() : null },
                             { "layout", inLayout.Contains(s.Index) },
@@ -5449,6 +5800,7 @@ namespace Brinback
                         var snap = Layouts.Snapshot(new[] { w })[0];
                         var s = g.Slots[i];
                         s.Title = snap.Title; s.SessionId = snap.SessionId; s.Process = snap.Process;
+                        s.Exe = snap.Exe; s.App = snap.App; s.Profile = snap.Profile; s.Tabs = snap.Tabs;
                         g.Saved = DateTime.Now.ToString("dd MMM HH:mm"); g.Snap = false;
                         Store.Save();
                         Log.Write("slot " + i + " of '" + g.Name + "' now holds '" + w.Title + "'");
@@ -5542,17 +5894,26 @@ namespace Brinback
                 }
                 case "openSlot":
                 {
-                    // A group member that is not open: open its session in Claude. The group knows
-                    // it by its session id; an older slot without one is looked up by its name
-                    // among the closed sessions. With Auto on, the group puts it back in its place.
-                    string sid, title, name; bool auto;
+                    // A group member that is not open: open it again, and the first new window of
+                    // it goes into its place. A Claude session by its id - an older slot without
+                    // one by its name among the closed sessions; a browser window with its tabs;
+                    // any other app by its program.
+                    Slot slot; string name, gid; int i = I(b, "index");
                     lock (Store.Gate)
                     {
                         var g = Store.Find(S(b, "id"));
-                        int i = I(b, "index");
                         if (g == null || i < 0 || i >= g.Slots.Count) return Fail(404, "No such slot.");
-                        sid = g.Slots[i].SessionId; title = g.Slots[i].Title; name = g.Name; auto = g.Auto;
+                        slot = g.Slots[i]; name = g.Name; gid = g.Id;
                     }
+                    string said;
+                    if (Reopen.Kind(slot) != "claude")
+                    {
+                        if (!Reopen.Launch(slot, out said)) return Fail(404, said);
+                        Reopen.Wait(gid, i, slot.Process, null);
+                        Log.Write("open: a group member that was not open (" + slot.Process + ")");
+                        return Ok(said + " It goes into its place in " + name + ".");
+                    }
+                    string sid = slot.SessionId, title = slot.Title;
                     string url = SessionUrl(sid, null);
                     if (url == null && !string.IsNullOrWhiteSpace(title))
                     {
@@ -5564,8 +5925,11 @@ namespace Brinback
                     if (url == null) return Fail(404, "Brinback does not know which Claude session this was. Open it yourself, or replace it with an open window.");
                     try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
                     catch (Exception e) { return Fail(500, "The Claude app did not open it: " + e.Message); }
+                    string want; var titles = Claude.Titles();
+                    want = !string.IsNullOrEmpty(sid) && titles.ContainsKey(sid) ? titles[sid] : title;
+                    Reopen.Wait(gid, i, Win.ClaudeProcess, want);
                     Log.Write("open: a group member that was not open, in the Claude app");
-                    return Ok("Opening it in Claude \u2026" + (auto ? " " + name + " puts it back in its place when it opens." : ""));
+                    return Ok("Opening it in Claude \u2026 It goes into its place in " + name + " when it opens.");
                 }
                 case "organizePlan":
                 {
