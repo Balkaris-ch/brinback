@@ -16,9 +16,24 @@ M = [dict(i=0, name="Left", x=-2560, y=0, w=2560, h=1440, primary=False),
      dict(i=5, name="Far right", x=5120, y=-1245, w=1100, h=3840, primary=False)]
 MON = {m["i"]: m for m in M}
 
+# --apps: the same desk filled with everyday programs instead of Claude sessions - for the website's
+# videos of Brinback with any app. Each made-up session title maps to a program window.
+APPS = "--apps" in sys.argv
+APP = {"Website redesign": ("shop-frontend - Visual Studio Code", "Code"), "Design system": ("localhost:3000 - Google Chrome", "chrome"),
+       "Copy review": ("npm run dev - Windows Terminal", "WindowsTerminal"), "Analytics": ("Checkout flow - Figma", "Figma"),
+       "Market research": ("Market report 2026 - Google Chrome", "chrome"), "Interview notes": ("Interview notes - Notion", "Notion"),
+       "Competitor map": ("Competitor map.xlsx - Excel", "EXCEL"), "API refactor": ("API refactor - Claude", "claude"),
+       "Release notes": ("ChatGPT", "ChatGPT"), "Data pipeline": ("pipeline.py - PyCharm", "pycharm64"),
+       "Mobile app": ("#launch - Slack", "slack"), "Store listing": ("Inbox - Outlook", "olk"),
+       "Onboarding docs": ("Weekly sync - Zoom", "Zoom"), "Pitch outline": ("Pitch deck.pptx - PowerPoint", "POWERPNT"),
+       "Support inbox": ("BTCUSD - TradingView", "TradingView"), "Billing": ("Portfolio.xlsx - Excel", "EXCEL"),
+       "Daily log": ("Discover Weekly - Spotify", "Spotify"), "Scratchpad": ("todo.txt - Notepad", "Notepad")}
+GROUP_NAMES = {"Website": "Frontend", "Research": "Research", "Platform": "AI desk", "Operations": "Trading", "Browsing": "Browsing"}
+
 W = []
 def win(title, mon, fx, fy, fw, fh, z, snapped=True, process="claude"):
     """A window by fractions of its screen; x/y/w/h include the invisible 7px border like Windows."""
+    if APPS and title in APP: title, process = APP[title]
     m = MON[mon]
     vx, vy, vw, vh = m["x"] + round(fx * m["w"]), m["y"] + round(fy * m["h"]), round(fw * m["w"]), round(fh * m["h"])
     w = dict(h=str(1000 + len(W)), title=title, process=process, claude=process == "claude", x=vx - 7, y=vy, w=vw + 14, h2=vh + 7,
@@ -49,7 +64,7 @@ tall = [win("Daily log", 5, 0, 0, 1, .5, 16, snapped=False), win("Scratchpad", 5
 for k, w in enumerate(W):
     if w["claude"]: w["active"] = int((time.time() - k * k * 2400) * 1000)
 # Claude is in the middle of a turn in these (the Working filter).
-for w in W: w["working"] = w["title"] in ("Interview notes", "Billing", "Onboarding docs")
+for w in W: w["working"] = w["title"] in ("Interview notes", "Billing", "Onboarding docs", "API refactor - Claude")
 
 def slots(ws, missing=(), shape=Q, mon=None, layout=True):
     out = []
@@ -71,7 +86,12 @@ G = [dict(id="web", name="Website", auto=True, saved="21 Nov 09:20", snap=False,
      # Not open at all: a Chrome window with its tabs, and the ChatGPT app.
      dict(id="web2", name="Browsing", auto=True, saved="18 Nov 11:12", snap=False,
           slots=slots([], missing=(("Pricing research - Google Chrome", "chrome", 7), ("ChatGPT", "ChatGPT", 0)), shape=H2, mon=3, layout=False))]
-for g in G: g["open"] = sum(s["open"] for s in g["slots"])
+for g in G:
+    g["open"] = sum(s["open"] for s in g["slots"])
+    if APPS: g["name"] = GROUP_NAMES.get(g["name"], g["name"])
+if APPS:   # the AI desk's missing window is a program too
+    for s in G[2]["slots"]:
+        if not s["open"]: s.update(title="Postman", savedTitle="Postman", process="Postman", kind="app")
 
 def det(key, mon, kind, ws, saved=None, hidden=False):
     return dict(key=key, mon=mon, monName=MON[mon]["name"], kind=kind, index=int(key.split("-")[1]), tiled=True, coverage=1, behind=0,
@@ -134,10 +154,37 @@ class H(http.server.BaseHTTPRequestHandler):
             closed = [dict(key=k, cli=None, title=t, folder=f, active=int(time.time() * 1000 - age), archived=arc, hits=s.lower().count(q.split()[0]), exact=q in s.lower(), named=False, snippet=s, why=None)
                       for k, t, f, age, arc, s in old if q and len(q) > 2 and all(x in s.lower() for x in q.split())]
             return self.send(200, json.dumps(dict(results=res, about=about, reading=False, read=12, total=12, closed=closed, closedReading=False, closedRead=40, closedTotal=40)), "application/json")
-        if op == "openSlot":
-            sl = next((g["slots"][body.get("index", 0)] for g in G if g["id"] == body.get("id")), None)
-            what = "start ChatGPT" if sl and sl["process"] == "ChatGPT" else "open the Chrome window with its 7 tabs" if sl and sl["kind"] == "browser" else "open the session in Claude"
-            return self.send(200, json.dumps(dict(ok=True, message="Demo: this would " + what + ", and the window goes into its place.")), "application/json")
+        if op == "command":   # what Claude would make of a sentence in the box at the top, made up
+            time.sleep(1.4)
+            say = (body.get("say") or "").lower()
+            if "close" in say:
+                return self.send(200, json.dumps(dict(confirm="demo", closing=["Copy review", "Analytics"], done="Nothing else to do.")), "application/json")
+            said = (["Side by side on Main: Website redesign, Design system, Copy review", "Saved as group Website on Main"] if "website" in say else
+                    ["Minimized 3 windows about invoices: Billing, Support inbox, Daily log"] if "minim" in say else
+                    ["Moved group Research to Right", "Renamed Research to Pitch"] if "pitch" in say or "move" in say else
+                    ["Brought 4 windows to the front"])
+            return self.send(200, json.dumps(dict(said=said, done="Done - one step in History.", undo=True)), "application/json")
+        if op == "arrange":   # the picked windows go into the layout's places on that screen, as Brinback does
+            boxes = next((a["boxes"] for k in ARRANGE.values() for a in k if a["id"] == body.get("layout")), None)
+            m = MON.get(body.get("mon"), MON[2]); ws = [w for h in body.get("handles") or [] for w in W if w["h"] == h]
+            for z, (w, (fx, fy, fw, fh)) in enumerate(zip(ws, boxes or [])):
+                vx, vy, vw, vh = m["x"] + round(fx * m["w"]), m["y"] + round(fy * m["h"]), round(fw * m["w"]), round(fh * m["h"])
+                w.update(vx=vx, vy=vy, vw=vw, vh=vh, x=vx - 7, y=vy, w=vw + 14, h2=vh + 7, mon=m["i"], snapped=True, z=40 + z)
+            return self.send(200, json.dumps(dict(ok=True, message="Arranged %d windows on %s - a Windows snap group." % (len(ws), m["name"]))), "application/json")
+        if op == "save":   # a new group of the picked windows
+            ws = [w for h in body.get("handles") or [] for w in W if w["h"] == h]
+            g = dict(id="new%d" % len(G), name=body.get("name") or "Group", auto=True, saved="just now", snap=False, slots=slots(ws))
+            g["open"] = len(ws); G.insert(0, g)
+            return self.send(200, json.dumps(dict(ok=True, id=g["id"], message="Saved " + g["name"] + " - " + str(len(ws)) + " windows.")), "application/json")
+        if op == "openSlot":   # the window opens and goes into its place, as Brinback does
+            g = next((g for g in G if g["id"] == body.get("id")), None)
+            sl = g["slots"][body.get("index", 0)] if g else None
+            if not sl or sl["open"]: return self.send(200, json.dumps(dict(ok=True, message="It is open already.")), "application/json")
+            what = ("Opening the Chrome window with its %d tabs." % sl["tabs"]) if sl["kind"] == "browser" else ("Opening it in Claude." if sl["kind"] == "claude" else "Starting " + sl["title"] + ".")
+            w = dict(h=str(1000 + len(W)), title=sl["title"], process=sl["process"], claude=sl["process"] == "claude", x=sl["x"], y=sl["y"], w=sl["w"], h2=sl["h2"],
+                     vx=sl["x"] + 7, vy=sl["y"], vw=sl["w"] - 14, vh=sl["h2"] - 7, min=False, max=False, z=60, mon=sl["mon"], snapped=True, working=False)
+            W.append(w); sl.update(open=True, h=w["h"]); g["open"] += 1
+            return self.send(200, json.dumps(dict(ok=True, message=what + " It goes into its place in " + g["name"] + ".")), "application/json")
         if op == "openSession":
             return self.send(200, json.dumps(dict(ok=True, message="Demo: this would open the session in Claude.")), "application/json")
         if op == "setRules":
@@ -196,4 +243,4 @@ class H(http.server.BaseHTTPRequestHandler):
         return self.send(200, json.dumps(dict(ok=True, message="Demo - nothing moved.")), "application/json")
     def log_message(self, *a): pass
 
-http.server.ThreadingHTTPServer(("127.0.0.1", 47398 if "--update" in sys.argv else 47399), H).serve_forever()
+http.server.ThreadingHTTPServer(("127.0.0.1", 47398 if "--update" in sys.argv else 47401 if APPS else 47399), H).serve_forever()

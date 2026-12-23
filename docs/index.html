@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Brinback &middot; your windows, back where they belong</title>
-<meta name="description" content="Brinback is a free Windows app by Balkaris. It saves where your windows are across all your screens, keeps the snap groups Windows forgets, groups Claude sessions by what they are about, and puts everything back.">
+<meta name="description" content="Brinback is a free Windows app by Balkaris. It saves where your windows are across all your screens, keeps the snap groups Windows forgets, reopens what is missing, and puts everything back. For any app: code editors, browsers, charts, design tools, Claude and ChatGPT.">
 <meta property="og:title" content="Brinback by Balkaris">
 <meta property="og:description" content="Your windows, back where they belong. Save layouts across every screen, keep Windows snap groups, undo anything. Free and open source.">
 <meta property="og:image" content="https://brinback.balkaris.ch/group.png">
@@ -16,90 +16,214 @@
 <link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet">
 <style>
   :root {
-    --ink: #0a0a0a; --ink-2: #0f0f10; --ink-3: #141517;
+    --ink: #0a0a0a; --ink-2: #0f0f10; --ink-3: #141517; --ink-4: #1a1b1e;
     --line: #1f1f22; --line-2: #2a2a2e; --line-3: #3a3a3f;
     --paper: #f4f3f0; --mute: #a09f9a; --mute-2: #6f6e6a;
-    --signal: #25f716; --signal-dim: rgba(37, 247, 22, .08);
+    --signal: #25f716; --signal-dim: rgba(37, 247, 22, .08); --signal-mid: rgba(37, 247, 22, .35);
     --font: "Geist", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
     --mono: "Geist Mono", "Cascadia Mono", Consolas, ui-monospace, monospace;
+    --ease: cubic-bezier(.2, .8, .2, 1);
   }
   * { box-sizing: border-box; }
   html { scroll-behavior: smooth; }
-  body { margin: 0; background: var(--ink); color: var(--paper); font: 400 16px/1.6 var(--font); -webkit-font-smoothing: antialiased; }
+  body { margin: 0; background: var(--ink); color: var(--paper); font: 400 16px/1.6 var(--font); -webkit-font-smoothing: antialiased; overflow-x: hidden; }
   ::selection { background: var(--signal); color: var(--ink); }
   a { color: inherit; }
-  .wrap { max-width: 1120px; margin: 0 auto; padding: 0 24px; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 24px; }
   .cap { font: 500 11px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--mute-2); }
+  .cap b { color: var(--signal); font-weight: 500; }
 
   /* top */
-  header { position: sticky; top: 0; z-index: 5; background: rgba(10,10,10,.86); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
+  header { position: sticky; top: 0; z-index: 20; background: rgba(10,10,10,.86); backdrop-filter: blur(10px); border-bottom: 1px solid var(--line); }
   header .wrap { display: flex; align-items: center; gap: 18px; height: 64px; }
   .brand { display: flex; align-items: center; gap: 12px; text-decoration: none; }
   .mark { display: grid; grid-template-columns: 8px 8px; gap: 3px; }
   .mark i { width: 8px; height: 8px; background: var(--paper); display: block; }
-  .mark i:first-child { background: var(--signal); }
+  .mark i:first-child { background: var(--signal); animation: blink 4s steps(1) infinite; }
+  @keyframes blink { 0%, 100% { background: var(--signal); } 50% { background: var(--paper); } }
+  .mark i:nth-child(4) { animation: blink2 4s steps(1) infinite; }
+  @keyframes blink2 { 0%, 100% { background: var(--paper); } 50% { background: var(--signal); } }
   .word { font: 600 15px/1 var(--mono); letter-spacing: .22em; }
   .by { font: 500 11px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--mute); text-decoration: none; border-left: 1px solid var(--line-3); padding-left: 14px; }
   .by:hover { color: var(--paper); }
   header nav { margin-left: auto; display: flex; gap: 22px; align-items: center; }
   header nav a { font: 500 11px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--mute); text-decoration: none; }
   header nav a:hover { color: var(--paper); }
-  .btn { display: inline-flex; align-items: center; gap: 10px; height: 48px; padding: 0 22px; border: 1px solid var(--line-3); color: var(--paper); text-decoration: none; font-weight: 500; transition: background .15s, color .15s, border-color .15s; }
+  .btn { display: inline-flex; align-items: center; gap: 10px; height: 48px; padding: 0 22px; border: 1px solid var(--line-3); color: var(--paper); text-decoration: none; font-weight: 500; transition: background .15s, color .15s, border-color .15s, transform .15s; background: none; font-family: inherit; font-size: 16px; cursor: pointer; }
   .btn:hover { border-color: var(--paper); }
   .btn.primary { background: var(--signal); border-color: var(--signal); color: var(--ink); }
   .btn.primary:hover { background: var(--paper); border-color: var(--paper); }
+  .btn:active { transform: translateY(1px); }
   header .btn { height: 34px; padding: 0 14px; font-size: 14px; }
 
   /* hero */
-  .hero { padding: 96px 0 56px; }
-  .hero h1 { font-weight: 400; font-size: clamp(40px, 6.4vw, 76px); line-height: 1.02; letter-spacing: -.03em; margin: 22px 0 24px; max-width: 12ch; }
+  .hero { padding: 84px 0 40px; }
+  .hero-top { display: grid; grid-template-columns: 1.05fr 1fr; gap: 48px; align-items: center; }
+  .hero h1 { font-weight: 400; font-size: clamp(40px, 5.6vw, 72px); line-height: 1.02; letter-spacing: -.03em; margin: 22px 0 24px; max-width: 12ch; }
   .hero h1 em { font-style: normal; color: var(--signal); }
-  .hero p.lead { font-size: 20px; color: var(--mute); max-width: 640px; margin: 0 0 36px; }
+  .hero p.lead { font-size: 19px; color: var(--mute); max-width: 560px; margin: 0 0 34px; }
   .ctas { display: flex; gap: 12px; flex-wrap: wrap; align-items: center; }
   .meta { margin-top: 18px; color: var(--mute-2); font: 400 13px/1.5 var(--mono); }
-  .shot { margin: 64px 0 0; border: 1px solid var(--line-2); background: var(--ink-2); box-shadow: 0 40px 120px rgba(37, 247, 22, .06); }
-  .shot img { display: block; width: 100%; height: auto; }
+  .rot { display: inline-block; color: var(--paper); min-width: 9ch; }
+  .rot span { display: inline-block; animation: rot-in .5s var(--ease); }
+  @keyframes rot-in { from { opacity: 0; transform: translateY(.4em); filter: blur(4px); } to { opacity: 1; transform: none; filter: none; } }
+
+  /* the animated desk */
+  .desk { position: relative; width: 100%; aspect-ratio: 16 / 8.2; margin-bottom: 30px; }
+  .desk .scr { position: absolute; border: 1px solid var(--line-3); background: var(--ink-2); background-image: radial-gradient(var(--line) 1px, transparent 1px); background-size: 12px 12px; transition: border-color .5s; }
+  .desk .scr::after { content: attr(data-name); position: absolute; left: 0; top: -18px; font: 500 9px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--mute-2); }
+  .desk .scr.lit { border-color: var(--signal-mid); }
+  .desk .w { position: absolute; background: var(--ink-4); border: 1px solid var(--line-3); overflow: hidden; transition: left .8s var(--ease), top .8s var(--ease), width .8s var(--ease), height .8s var(--ease), transform .8s var(--ease), opacity .5s, border-color .4s, box-shadow .4s; will-change: left, top, width, height; }
+  .desk .w .bar { height: 14px; border-bottom: 1px solid var(--line-2); display: flex; align-items: center; gap: 5px; padding: 0 6px; font: 500 8px/1 var(--mono); color: var(--mute); white-space: nowrap; overflow: hidden; letter-spacing: .02em; }
+  .desk .w .bar i { width: 6px; height: 6px; flex: none; background: var(--c, var(--mute)); }
+  .desk .w .body { position: absolute; inset: 15px 6px 6px; opacity: .55; background: repeating-linear-gradient(transparent 0 7px, var(--line-2) 7px 9px); mask-image: linear-gradient(90deg, #000 0 70%, transparent); }
+  .desk .w.code .body { background: repeating-linear-gradient(transparent 0 6px, var(--line-2) 6px 8px); mask-image: linear-gradient(90deg, #000 0 40%, transparent 80%); }
+  .desk .w.chart .body { background: linear-gradient(170deg, transparent 45%, var(--c) 46% 48%, transparent 49%), linear-gradient(10deg, transparent 60%, rgba(255,255,255,.08) 61% 62%, transparent 63%); mask-image: none; opacity: .7; }
+  .desk .w.canvas .body { background: radial-gradient(circle at 30% 45%, var(--c) 0 12%, transparent 13%), linear-gradient(transparent 60%, var(--line-2) 60% 64%, transparent 64%); mask-image: none; opacity: .5; }
+  .desk .w.chat .body { background: linear-gradient(var(--line-2), var(--line-2)) 0 0 / 60% 6px no-repeat, linear-gradient(var(--line-2), var(--line-2)) 100% 14px / 50% 6px no-repeat, linear-gradient(var(--line-2), var(--line-2)) 0 28px / 70% 6px no-repeat, linear-gradient(var(--line-2), var(--line-2)) 100% 42px / 40% 6px no-repeat; mask-image: none; opacity: .8; }
+  .desk .w.snap { border-color: var(--signal-mid); box-shadow: 0 0 0 1px rgba(37,247,22,.12), 0 10px 30px rgba(0,0,0,.4); }
+  .desk .w.gone { opacity: 0; transform: scale(.85); }
+  .desk .w.miss { background: transparent; border-style: dashed; border-color: var(--line-3); }
+  .desk .w.miss .body { display: none; }
+  .desk .tag { position: absolute; z-index: 9; font: 500 9px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--ink); background: var(--signal); padding: 4px 6px; transform: translate(-1px, -100%); transition: left .8s var(--ease), top .8s var(--ease), opacity .4s; white-space: nowrap; }
+  .desk .say { position: absolute; left: 50%; bottom: -6px; transform: translate(-50%, 100%); font: 500 11px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--mute); white-space: nowrap; }
+  .desk .say b { color: var(--signal); font-weight: 500; }
+  .desk .flash { position: absolute; inset: -10px; background: radial-gradient(closest-side, rgba(37,247,22,.12), transparent); opacity: 0; pointer-events: none; transition: opacity .6s; }
+  .desk .flash.on { opacity: 1; }
 
   /* sections */
-  section { padding: 88px 0; border-top: 1px solid var(--line); }
-  h2 { font-weight: 400; font-size: clamp(28px, 3.6vw, 42px); letter-spacing: -.02em; line-height: 1.1; margin: 16px 0 18px; max-width: 22ch; }
-  .sub { color: var(--mute); max-width: 640px; margin: 0 0 48px; font-size: 18px; }
-  .grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; background: var(--line); border: 1px solid var(--line); }
-  .card { background: var(--ink); padding: 28px 26px 30px; }
-  .card .n { font: 500 11px/1 var(--mono); color: var(--signal); letter-spacing: .14em; }
-  .card h3 { font-weight: 500; font-size: 18px; margin: 16px 0 8px; }
-  .card p { color: var(--mute); margin: 0; font-size: 15px; }
-  .two { display: grid; grid-template-columns: 1fr 1fr; gap: 56px; align-items: center; }
-  .two img { width: 100%; height: auto; border: 1px solid var(--line-2); display: block; }
-  .list { list-style: none; padding: 0; margin: 0; }
-  .list li { padding: 14px 0; border-bottom: 1px solid var(--line); color: var(--mute); }
-  .list li b { color: var(--paper); font-weight: 500; display: block; margin-bottom: 2px; }
+  section { padding: 96px 0; border-top: 1px solid var(--line); position: relative; }
+  h2 { font-weight: 400; font-size: clamp(28px, 3.6vw, 44px); letter-spacing: -.02em; line-height: 1.08; margin: 16px 0 18px; max-width: 22ch; }
+  .sub { color: var(--mute); max-width: 660px; margin: 0 0 48px; font-size: 18px; }
+  code { font: 13px var(--mono); background: var(--ink-3); border: 1px solid var(--line-2); padding: 2px 6px; }
+  kbd { font: 500 12px var(--mono); border: 1px solid var(--line-3); border-bottom-width: 2px; padding: 1px 6px; color: var(--paper); background: var(--ink-3); }
+
+  /* reveal on scroll */
+  .rv { opacity: 0; transform: translateY(24px); transition: opacity .8s var(--ease), transform .8s var(--ease); }
+  .rv.in { opacity: 1; transform: none; }
+  .rv.d1 { transition-delay: .08s; } .rv.d2 { transition-delay: .16s; } .rv.d3 { transition-delay: .24s; } .rv.d4 { transition-delay: .32s; } .rv.d5 { transition-delay: .4s; }
+
+  /* tour */
+  .tour { display: grid; grid-template-columns: 300px 1fr; gap: 28px; align-items: start; }
+  .chap { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+  .chap li { position: relative; border-bottom: 1px solid var(--line); padding: 14px 12px 14px 44px; cursor: pointer; color: var(--mute); transition: color .2s, background .2s; }
+  .chap li:hover { color: var(--paper); background: var(--ink-2); }
+  .chap li .k { position: absolute; left: 12px; top: 16px; font: 500 11px/1 var(--mono); color: var(--mute-2); letter-spacing: .1em; }
+  .chap li b { display: block; font-weight: 500; color: inherit; font-size: 15px; }
+  .chap li small { display: none; font-size: 13.5px; line-height: 1.5; margin-top: 4px; color: var(--mute); }
+  .chap li.on { color: var(--paper); background: var(--ink-2); }
+  .chap li.on .k { color: var(--signal); }
+  .chap li.on small { display: block; animation: rot-in .4s var(--ease); }
+  .chap li .pg { position: absolute; left: 0; bottom: -1px; height: 1px; background: var(--signal); width: 0; }
+  .player { position: relative; border: 1px solid var(--line-2); background: var(--ink-2); box-shadow: 0 40px 120px rgba(37, 247, 22, .06); }
+  .player .chrome { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 12px; border-bottom: 1px solid var(--line-2); font: 500 11px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--mute-2); }
+  .player .chrome i { width: 8px; height: 8px; background: var(--line-3); display: block; }
+  .player .chrome i:first-child { background: var(--signal); }
+  .player .chrome span { margin-left: 8px; }
+  .player .chrome .now { margin-left: auto; color: var(--mute); }
+  .player video { display: block; width: 100%; height: auto; aspect-ratio: 1440 / 900; background: var(--ink); }
+  .player .ctl { position: absolute; right: 12px; bottom: 12px; display: flex; gap: 6px; }
+  .player .ctl button { width: 34px; height: 34px; border: 1px solid var(--line-3); background: rgba(10,10,10,.8); color: var(--paper); font: 500 13px/1 var(--mono); cursor: pointer; }
+  .player .ctl button:hover { border-color: var(--paper); }
+  .tour-note { margin-top: 14px; color: var(--mute-2); font: 400 12.5px/1.5 var(--mono); }
+
+  /* how a group is made */
+  .ways { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1px; background: var(--line); border: 1px solid var(--line); }
+  .way { background: var(--ink); padding: 26px 24px 28px; }
+  .way .n { font: 500 11px/1 var(--mono); color: var(--signal); letter-spacing: .14em; }
+  .way h3 { font-weight: 500; font-size: 18px; margin: 14px 0 8px; }
+  .way p { color: var(--mute); margin: 0; font-size: 15px; }
+  .mini { position: relative; height: 96px; margin: 0 0 18px; border: 1px solid var(--line-2); background: var(--ink-2); background-image: radial-gradient(var(--line) 1px, transparent 1px); background-size: 10px 10px; overflow: hidden; }
+  .mini i { position: absolute; display: block; background: var(--ink-4); border: 1px solid var(--line-3); transition: all .9s var(--ease); }
+  .mini i::before { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 6px; border-bottom: 1px solid var(--line-2); }
+  .mini .box { position: absolute; border: 1px dashed var(--signal); background: rgba(37,247,22,.05); transition: all .9s var(--ease); }
+  .mini .cur { position: absolute; width: 10px; height: 10px; border-radius: 50%; background: var(--paper); border: 2px solid var(--ink); transition: all .9s var(--ease); z-index: 3; }
+  .mini .typed { position: absolute; left: 8px; right: 8px; top: 8px; height: 20px; border: 1px solid var(--line-3); font: 500 9.5px/18px var(--mono); padding: 0 6px; color: var(--paper); white-space: nowrap; overflow: hidden; background: var(--ink); z-index: 3; }
+  .mini .typed::after { content: ""; display: inline-block; width: 5px; height: 10px; background: var(--signal); vertical-align: -1px; margin-left: 1px; animation: blink 1s steps(1) infinite; }
+  .mini.on i.s { border-color: var(--signal-mid); }
+
+  /* use cases */
+  .uses { display: grid; grid-template-columns: 1fr 1.25fr; gap: 48px; align-items: start; }
+  .utabs { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 0 28px; }
+  .utabs button { height: 34px; padding: 0 14px; border: 1px solid var(--line-3); background: none; color: var(--mute); font: 500 11px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; cursor: pointer; transition: all .2s; }
+  .utabs button:hover { color: var(--paper); border-color: var(--paper); }
+  .utabs button.on { background: var(--paper); color: var(--ink); border-color: var(--paper); }
+  .ucopy h3 { font-weight: 400; font-size: 28px; letter-spacing: -.01em; margin: 0 0 10px; line-height: 1.15; }
+  .ucopy > p { color: var(--mute); margin: 0 0 22px; }
+  .ucopy ul { list-style: none; padding: 0; margin: 0; }
+  .ucopy li { padding: 12px 0 12px 28px; border-top: 1px solid var(--line); color: var(--mute); position: relative; font-size: 15px; }
+  .ucopy li::before { content: ""; position: absolute; left: 2px; top: 19px; width: 8px; height: 8px; background: var(--signal); }
+  .ucopy li b { color: var(--paper); font-weight: 500; }
+  .ucopy .fade { animation: rot-in .5s var(--ease); }
+  .usedesk { padding: 26px 0 30px; }
+
+  /* every feature */
+  .feat { display: grid; grid-template-columns: repeat(3, 1fr); gap: 1px; background: var(--line); border: 1px solid var(--line); }
+  .fcol { background: var(--ink); padding: 26px 26px 18px; }
+  .fcol h3 { font: 500 11px/1 var(--mono); letter-spacing: .16em; text-transform: uppercase; color: var(--signal); margin: 0 0 14px; }
+  .fcol ul { list-style: none; margin: 0; padding: 0; }
+  .fcol li { padding: 11px 0; border-top: 1px solid var(--line); color: var(--mute); font-size: 14.5px; line-height: 1.5; }
+  .fcol li:first-child { border-top: 0; }
+  .fcol li b { color: var(--paper); font-weight: 500; display: block; font-size: 15px; margin-bottom: 1px; }
+
+  /* numbers */
+  .nums { display: grid; grid-template-columns: repeat(4, 1fr); gap: 24px; margin-top: 56px; }
+  .nums div { border-top: 1px solid var(--line-3); padding-top: 16px; }
+  .nums b { display: block; font-weight: 400; font-size: 40px; letter-spacing: -.02em; line-height: 1; margin-bottom: 8px; }
+  .nums span { color: var(--mute); font-size: 14px; }
+
   .steps { counter-reset: s; display: grid; grid-template-columns: repeat(3, 1fr); gap: 24px; }
   .steps div { border-top: 1px solid var(--line-3); padding-top: 18px; color: var(--mute); }
   .steps div::before { counter-increment: s; content: "0" counter(s); display: block; font: 500 11px/1 var(--mono); color: var(--signal); letter-spacing: .14em; margin-bottom: 14px; }
   .steps b { color: var(--paper); font-weight: 500; display: block; margin-bottom: 4px; }
-  code { font: 13px var(--mono); background: var(--ink-3); border: 1px solid var(--line-2); padding: 2px 6px; }
 
-  .end { text-align: left; }
+  /* marquee of apps */
+  .apps { overflow: hidden; border-top: 1px solid var(--line); border-bottom: 1px solid var(--line); padding: 16px 0; mask-image: linear-gradient(90deg, transparent, #000 10%, #000 90%, transparent); }
+  .apps .track { display: flex; gap: 40px; width: max-content; animation: slide 40s linear infinite; }
+  .apps span { font: 500 12px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--mute-2); white-space: nowrap; display: flex; align-items: center; gap: 10px; }
+  .apps span::before { content: ""; width: 6px; height: 6px; background: var(--line-3); }
+  .apps span:nth-child(5n+1)::before { background: var(--signal); }
+  @keyframes slide { to { transform: translateX(-50%); } }
+
   footer { border-top: 1px solid var(--line); padding: 36px 0 48px; color: var(--mute-2); font: 400 13px/1.6 var(--mono); }
   footer .wrap { display: flex; flex-wrap: wrap; gap: 14px 28px; align-items: center; }
   footer a { color: var(--mute); text-decoration: none; }
   footer a:hover { color: var(--paper); }
   footer .made { margin-right: auto; color: var(--mute); }
 
-  @media (max-width: 860px) {
-    .grid, .steps { grid-template-columns: 1fr; }
-    .two { grid-template-columns: 1fr; gap: 32px; }
-    header nav a.hide-s { display: none; }
-    .hero { padding: 64px 0 40px; }
-    section { padding: 64px 0; }
+  @media (max-width: 980px) {
+    .hero-top, .uses { grid-template-columns: 1fr; gap: 40px; }
+    .tour { grid-template-columns: 1fr; }
+    .chap { display: flex; overflow-x: auto; border-top: 0; gap: 6px; scrollbar-width: none; }
+    .chap li { flex: none; border: 1px solid var(--line-2); padding: 10px 12px 10px 36px; }
+    .chap li .k { top: 13px; }
+    .chap li small { display: none !important; }
+    .ways { grid-template-columns: 1fr 1fr; }
+    .feat { grid-template-columns: 1fr 1fr; }
+    .nums { grid-template-columns: 1fr 1fr; }
   }
-  @media (max-width: 520px) {
+  @media (max-width: 860px) {
+    .steps { grid-template-columns: 1fr; }
+    header nav a.hide-s { display: none; }
+    .hero { padding: 56px 0 32px; }
+    section { padding: 68px 0; }
+  }
+  @media (max-width: 600px) {
+    .ways, .feat { grid-template-columns: 1fr; }
     .wrap { padding: 0 16px; }
     .by { padding-left: 10px; font-size: 10px; letter-spacing: .1em; }
     .word { letter-spacing: .16em; }
     header .wrap { gap: 10px; }
     header nav { gap: 14px; }
+    .desk .w .bar { font-size: 6.5px; height: 11px; padding: 0 4px; }
+    .desk .w .body { inset: 12px 4px 4px; }
+    .desk .scr::after { font-size: 7.5px; top: -14px; }
+    .tour-note { display: none; }
+    .rot { min-width: 0; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { animation: none !important; transition: none !important; }
+    .rv { opacity: 1; transform: none; }
   }
 </style>
 </head>
@@ -110,7 +234,9 @@
     <a class="brand" href="#top" aria-label="Brinback"><span class="mark"><i></i><i></i><i></i><i></i></span><span class="word">BRINBACK</span></a>
     <a class="by" href="https://www.balkaris.ch/">by Balkaris</a>
     <nav>
-      <a class="hide-s" href="#what">What it does</a>
+      <a class="hide-s" href="#tour">Tour</a>
+      <a class="hide-s" href="#uses">Use cases</a>
+      <a class="hide-s" href="#features">Features</a>
       <a class="hide-s" href="#privacy">Privacy</a>
       <a class="hide-s" href="https://github.com/Balkaris-ch/brinback">GitHub</a>
       <a class="btn primary" href="https://github.com/Balkaris-ch/brinback/releases/latest/download/Brinback.exe">Download</a>
@@ -120,68 +246,150 @@
 
 <main id="top">
   <div class="wrap hero">
-    <div class="cap">Free for Windows &middot; by Balkaris</div>
-    <h1>Your windows, <em>back</em> where they belong.</h1>
-    <p class="lead">Brinback remembers where every window sits across all your screens, keeps the snap groups Windows forgets, and puts everything back after a restart, a driver update or a bad click. Built for people who work with many windows at once, and especially many Claude sessions.</p>
-    <div class="ctas">
-      <a class="btn primary" href="https://github.com/Balkaris-ch/brinback/releases/latest/download/Brinback.exe">Download for Windows</a>
-      <a class="btn" href="https://github.com/Balkaris-ch/brinback">Source on GitHub</a>
+    <div class="hero-top">
+      <div>
+        <div class="cap rv">Free for Windows &middot; by Balkaris</div>
+        <h1 class="rv d1">Your windows, <em>back</em> where they belong.</h1>
+        <p class="lead rv d2">Brinback remembers where every window sits across all your screens, keeps the snap groups Windows forgets, and puts everything back after <span class="rot" id="rot"><span>a restart</span></span>. For any app: your editor, your browser, charts, design tools, Claude and ChatGPT.</p>
+        <div class="ctas rv d3">
+          <a class="btn primary" href="https://github.com/Balkaris-ch/brinback/releases/latest/download/Brinback.exe">Download for Windows</a>
+          <a class="btn" href="#tour">Watch the tour</a>
+        </div>
+        <div class="meta rv d4"><span id="ver">Latest release</span> &middot; Windows 10 and 11 &middot; one file, no installer &middot; MIT licence</div>
+      </div>
+      <div class="rv d2"><div class="desk" id="hero" aria-hidden="true"></div></div>
     </div>
-    <div class="meta"><span id="ver">Latest release</span> &middot; Windows 10 and 11 &middot; one file, no installer &middot; MIT licence</div>
-    <div class="shot"><img src="group.png" alt="Brinback showing a saved group of four windows on the main screen, three open and snapped, one not open" width="1380" height="900"></div>
   </div>
 
-  <section id="what">
+  <div class="apps" aria-label="Works with any app">
+    <div class="track" id="apps"></div>
+  </div>
+
+  <section id="tour">
     <div class="wrap">
-      <div class="cap">What it does</div>
-      <h2>Every screen, every window, every snap group.</h2>
-      <p class="sub">Arrange your windows once. Brinback saves them as groups and returns them where they were, as real Windows snap groups.</p>
-      <div class="grid">
-        <div class="card"><div class="n">01</div><h3>Saves layouts on every screen</h3><p>It finds the layouts already on your screens, several per screen. Save any set of windows as a group with one click.</p></div>
-        <div class="card"><div class="n">02</div><h3>Real snap groups</h3><p>Deploy brings a group back as a true Windows snap group, the kind the taskbar knows, not just windows placed side by side.</p></div>
-        <div class="card"><div class="n">03</div><h3>Keeps what Windows forgets</h3><p>Windows drops every snap group when it restarts. Brinback keeps them and puts each window back the moment it opens again.</p></div>
-        <div class="card"><div class="n">04</div><h3>Undo anything</h3><p>Every step it takes is in a history. Put back any of them, or press Ctrl+Z. Save a whole desk as a named layout and return to it any time.</p></div>
-        <div class="card"><div class="n">05</div><h3>Finds sessions by topic</h3><p>Search by what was said in a Claude session, not only its name. Bring everything on a subject to the front, or four side by side.</p></div>
-        <div class="card"><div class="n">06</div><h3>Organizes for you</h3><p>Say it in your own words: &ldquo;client work on the left screens, the website on Main.&rdquo; Claude reads what each session is about and lays them out.</p></div>
+      <div class="cap rv">The tour &middot; <b>8 short videos</b></div>
+      <h2 class="rv d1">See how it works, one thing at a time.</h2>
+      <p class="sub rv d2">Recorded in the real Brinback window, on a made-up desk of six screens. Each clip plays on its own and the next one follows. Click any chapter to jump.</p>
+      <div class="tour rv d2">
+        <ol class="chap" id="chap"></ol>
+        <div>
+          <div class="player">
+            <div class="chrome"><i></i><i></i><i></i><span>Brinback</span><span class="now" id="now"></span></div>
+            <video id="vid" muted playsinline preload="metadata"></video>
+            <div class="ctl"><button id="prev" title="Previous" aria-label="Previous">&#8592;</button><button id="play" title="Pause" aria-label="Pause">&#10074;&#10074;</button><button id="next" title="Next" aria-label="Next">&#8594;</button></div>
+          </div>
+          <div class="tour-note">The window names in the videos are made up. Brinback never sends them anywhere.</div>
+        </div>
       </div>
     </div>
   </section>
 
-  <section>
-    <div class="wrap two">
-      <div>
-        <div class="cap">The map</div>
-        <h2>See every screen at once, to scale.</h2>
-        <ul class="list">
-          <li><b>What is grouped, what is not</b>Every saved group has its own layer. Windows that belong to nothing are drawn dashed.</li>
-          <li><b>All Claude to front</b>One click, or Ctrl+Alt+Shift+C from anywhere, brings every Claude window back up.</li>
-          <li><b>Stack all on main</b>A fresh start when your screens changed under you, after a new graphics driver or a different dock.</li>
-          <li><b>Auto-restore</b>A window that belongs to a group is put in its place when it opens, once. Moving it afterwards is never fought.</li>
-        </ul>
+  <section id="make">
+    <div class="wrap">
+      <div class="cap rv">Make your own setup</div>
+      <h2 class="rv d1">Four ways to make a group. Pick the one you like.</h2>
+      <p class="sub rv d2">A group is a set of windows and where each one goes: which screen, which spot, how big, which is on top. It can hold any app, across as many screens as you like.</p>
+      <div class="ways">
+        <div class="way rv d1"><div class="mini" data-mini="snap"></div><div class="n">01 &middot; Snap it in Windows</div><h3>Do nothing new</h3><p>Snap windows the usual way, with Snap Layouts. Brinback sees the snap group, and once it holds still keeps it, named after its screen. It comes back after every restart.</p></div>
+        <div class="way rv d2"><div class="mini" data-mini="box"></div><div class="n">02 &middot; Pick on the map</div><h3>Drag a box, name it</h3><p>Click windows on the map, or drag a box around them, on as many screens as you want. Type a name and <b>Save as group</b>, or add them to one you have.</p></div>
+        <div class="way rv d3"><div class="mini" data-mini="arrange"></div><div class="n">03 &middot; Arrange</div><h3>Choose a layout</h3><p>Pick some windows and Brinback offers layouts for that many: side by side, wide and narrow, three columns, a grid. Click one and they become a real snap group.</p></div>
+        <div class="way rv d4"><div class="mini" data-mini="say"></div><div class="n">04 &middot; Say it</div><h3>In your own words</h3><p>&ldquo;Put the website sessions side by side on Main and call it Site.&rdquo; Claude turns the sentence into Brinback&rsquo;s own actions, done at once and undone with one click.</p></div>
       </div>
-      <img src="detected.png" alt="Brinback's map of six screens, with the layouts found on each and which windows are grouped" width="1380" height="900" loading="lazy">
+    </div>
+  </section>
+
+  <section id="uses">
+    <div class="wrap">
+      <div class="cap rv">Use cases</div>
+      <h2 class="rv d1">Whatever you keep open, it comes back the same.</h2>
+      <p class="sub rv d2">Brinback works with every program&rsquo;s windows. A few setups people come back to every day:</p>
+      <div class="utabs rv d2" id="utabs"></div>
+      <div class="uses">
+        <div class="ucopy rv d2" id="ucopy" aria-live="polite"></div>
+        <div class="usedesk rv d3"><div class="desk" id="udesk" aria-hidden="true"></div></div>
+      </div>
+    </div>
+  </section>
+
+  <section id="features">
+    <div class="wrap">
+      <div class="cap rv">Every feature</div>
+      <h2 class="rv d1">Everything Brinback does, in one place.</h2>
+      <p class="sub rv d2">Small app, a lot inside. Nothing to set up: it starts with Windows and works in the background.</p>
+      <div class="feat">
+        <div class="fcol rv d1"><h3>Layouts &amp; groups</h3><ul>
+          <li><b>Finds the layouts on every screen</b>Several per screen, even one stacked behind another.</li>
+          <li><b>Real Windows snap groups</b>Deploy brings a group back the way Snap Layouts makes it: shared edges, one entry in Alt+Tab and the taskbar.</li>
+          <li><b>Keeps the snap groups Windows forgets</b>And lets a kept group follow as you resize it.</li>
+          <li><b>Arrange</b>Two to four windows, or a grid, in one click.</li>
+          <li><b>Deploy several at once</b>Tick groups and put them all back together, or pick one from the tray.</li>
+          <li><b>Update positions</b>Moved a group around and like it better? Keep it.</li>
+        </ul></div>
+        <div class="fcol rv d2"><h3>The map</h3><ul>
+          <li><b>Every screen, to scale</b>Where each one really sits, with every group on it as a tab, front to back.</li>
+          <li><b>Grouped or not</b>Filter by All, Grouped, Not grouped, Working. Search with <kbd>/</kbd>.</li>
+          <li><b>Drag to move</b>Drag a group&rsquo;s tab to another screen and it goes there, snapped as before.</li>
+          <li><b>One screen alone</b>Click a screen name, or use the arrow keys between screens.</li>
+          <li><b>Show on screen</b>Draws a group&rsquo;s places on your real monitors for six seconds.</li>
+          <li><b>Bring to front, minimize</b>A group buried under another comes up without moving.</li>
+        </ul></div>
+        <div class="fcol rv d3"><h3>Back after anything</h3><ul>
+          <li><b>Auto-restore</b>A window that belongs to a group goes into its place when it opens. Once, then it is yours.</li>
+          <li><b>Open what is missing</b>A Claude session in Claude, a Chrome, Edge or Brave window with the tabs it had, any app by its program.</li>
+          <li><b>Or replace it</b>Put another open window in that place.</li>
+          <li><b>Stack all on main</b>A fresh start when a driver update or a new dock moved your screens.</li>
+          <li><b>Undo anything</b>Every step is in History. Put any back, or press <kbd>Ctrl</kbd>+<kbd>Z</kbd>.</li>
+          <li><b>Saved layouts</b>&ldquo;Normal day&rdquo;, &ldquo;Month end&rdquo;: every window, by name, to return to.</li>
+        </ul></div>
+        <div class="fcol rv d1"><h3>Search</h3><ul>
+          <li><b>By name or by topic</b>Window names, and what was said in Claude sessions, as you type.</li>
+          <li><b>Closed sessions too</b>Every Claude conversation on the computer, open or not. A click opens it.</li>
+          <li><b>Bring the whole group</b>A result in a group comes up with the rest of its group, framed in green.</li>
+          <li><b>Everything on a subject</b>All results to the front, or four side by side to work in.</li>
+        </ul></div>
+        <div class="fcol rv d2"><h3>With Claude</h3><ul>
+          <li><b>Tell it what to do</b>Deploy, move, minimize, rename, delete, save, in a sentence. One Undo puts it back.</li>
+          <li><b>Organize sessions</b>Groups your sessions by what they are about, two to four per screen. You see the plan first.</li>
+          <li><b>Your own areas</b>&ldquo;Client work on the left screens, the website on Main.&rdquo; Kept for next time.</li>
+          <li><b>Working sessions</b>A pulsing dot where Claude is in a turn or a background agent runs.</li>
+          <li><b>All Claude to front</b><kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> from anywhere. Or minimize them all.</li>
+        </ul></div>
+        <div class="fcol rv d3"><h3>Quietly there</h3><ul>
+          <li><b>In the tray</b>Starts with Windows, listed in the Start menu.</li>
+          <li><b>Updates itself</b>One click downloads, checks and restarts. Your groups stay.</li>
+          <li><b>One small file</b>No installer, no account, no key to paste.</li>
+          <li><b>Open source</b>MIT licence. Build it yourself in seconds with <code>build.cmd</code>.</li>
+          <li><b>Mac too</b>A menu bar version for macOS is in the repository.</li>
+        </ul></div>
+      </div>
+      <div class="nums">
+        <div class="rv d1"><b data-count="6">0</b><span>screens on the desk in the tour, each drawn to scale where it sits</span></div>
+        <div class="rv d2"><b data-count="60">0</b><span>steps kept in History, each one can be put back</span></div>
+        <div class="rv d3"><b>1 click</b><span>to bring a whole group back as a snap group</span></div>
+        <div class="rv d4"><b data-count="0">0</b><span>accounts or keys to set up. Your groups stay on your computer</span></div>
+      </div>
     </div>
   </section>
 
   <section id="privacy">
     <div class="wrap">
-      <div class="cap">Privacy</div>
-      <h2>Everything stays on your computer.</h2>
-      <p class="sub">No account, no telemetry, no key to paste. Brinback reads window titles and positions and saves your groups in your own AppData folder. The parts that ask Claude run through the Claude Code program already on your computer, with your own Claude sign-in, and send only short excerpts of your sessions.</p>
+      <div class="cap rv">Privacy</div>
+      <h2 class="rv d1">Everything stays on your computer.</h2>
+      <p class="sub rv d2">No account, no telemetry, no key to paste. Brinback reads window titles and positions and saves your groups in your own AppData folder. The parts that ask Claude run through the Claude Code program already on your computer, with your own Claude sign-in, and send only short excerpts of your sessions.</p>
       <div class="steps">
-        <div><b>Download one file</b><code>Brinback.exe</code>, under 400 KB. No installer, nothing else to set up.</div>
-        <div><b>Run it</b>It sits in the tray and starts with Windows. Open it from the tray or the Start menu.</div>
-        <div><b>It updates itself</b>When a new release is out, one click downloads it, checks it and restarts. Your groups stay as they are.</div>
+        <div class="rv d1"><b>Download one file</b><code>Brinback.exe</code>, under 400 KB. No installer, nothing else to set up.</div>
+        <div class="rv d2"><b>Run it</b>It sits in the tray and starts with Windows. Open it from the tray or the Start menu.</div>
+        <div class="rv d3"><b>It updates itself</b>When a new release is out, one click downloads it, checks it and restarts. Your groups stay as they are.</div>
       </div>
     </div>
   </section>
 
   <section class="end">
     <div class="wrap">
-      <div class="cap">Free and open source</div>
-      <h2>Made by Balkaris, for anyone who keeps too many windows open.</h2>
-      <p class="sub">Brinback is free, MIT licensed, and its code is public. Found a bug or have an idea? Open an issue on GitHub.</p>
-      <div class="ctas">
+      <div class="cap rv">Free and open source</div>
+      <h2 class="rv d1">Made by Balkaris, for anyone who keeps too many windows open.</h2>
+      <p class="sub rv d2">Brinback is free, MIT licensed, and its code is public. Found a bug or have an idea? Open an issue on GitHub.</p>
+      <div class="ctas rv d3">
         <a class="btn primary" href="https://github.com/Balkaris-ch/brinback/releases/latest/download/Brinback.exe">Download for Windows</a>
         <a class="btn" href="https://github.com/Balkaris-ch/brinback/issues">Report an issue</a>
       </div>
@@ -199,11 +407,222 @@
 </footer>
 
 <script>
+(() => {
+  const $ = s => document.querySelector(s);
+  const calm = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
   // The version of the latest release, from GitHub's public API. Without it the line just says "Latest release".
   fetch("https://api.github.com/repos/Balkaris-ch/brinback/releases/latest")
     .then(r => r.ok ? r.json() : null)
-    .then(j => { if (j && j.tag_name) document.getElementById("ver").textContent = "Version " + j.tag_name.replace(/^v/, ""); })
+    .then(j => { if (j && j.tag_name) $("#ver").textContent = "Version " + j.tag_name.replace(/^v/, ""); })
     .catch(() => {});
+
+  // Reveal on scroll.
+  const io = new IntersectionObserver(es => es.forEach(e => { if (e.isIntersecting) { e.target.classList.add("in"); io.unobserve(e.target); } }), { rootMargin: "0px 0px -8% 0px" });
+  document.querySelectorAll(".rv").forEach(el => io.observe(el));
+
+  // "puts everything back after ..."
+  const why = ["a restart", "a driver update", "a new dock", "a bad click", "a crash", "Windows Update"];
+  let wi = 0;
+  if (!calm) setInterval(() => { wi = (wi + 1) % why.length; $("#rot").innerHTML = "<span>" + why[wi] + "</span>"; }, 2200);
+
+  // Apps it works with.
+  const apps = ["VS Code", "Chrome", "Claude", "Figma", "Excel", "Windows Terminal", "Edge", "ChatGPT", "TradingView", "Slack", "Outlook", "Notion", "PowerPoint", "Teams", "Zoom", "OBS Studio", "Brave", "PyCharm", "Premiere Pro", "Spotify", "File Explorer", "Word", "Obsidian", "Postman"];
+  $("#apps").innerHTML = apps.concat(apps).map(a => "<span>" + a + "</span>").join("");
+
+  // ---------------------------------------------------------------- the animated desk
+  // Screens and windows in percent of the desk. A "scene" puts each window somewhere (or hides it);
+  // the windows glide between scenes.
+  const C = { code: "#4aa3ff", web: "#f5c542", ai: "#25f716", gpt: "#d8d6cf", design: "#b18cff", sheet: "#3ecf8e", chat: "#ff7a59", chart: "#f25f5c", term: "#a09f9a", media: "#ff5ca8", note: "#e8e3d3" };
+  function Desk(el, screens) {
+    el.innerHTML = "";
+    screens.forEach(s => { const d = document.createElement("div"); d.className = "scr"; d.dataset.name = s.name; Object.assign(d.style, { left: s.x + "%", top: s.y + "%", width: s.w + "%", height: s.h + "%" }); el.appendChild(d); s.el = d; });
+    const flash = document.createElement("div"); flash.className = "flash"; el.appendChild(flash);
+    const tag = document.createElement("div"); tag.className = "tag"; tag.style.opacity = 0; el.appendChild(tag);
+    const say = document.createElement("div"); say.className = "say"; el.appendChild(say);
+    const pool = {};
+    function win(id) {
+      if (pool[id]) return pool[id];
+      const d = document.createElement("div"); d.className = "w gone";
+      d.innerHTML = '<div class="bar"><i></i><span></span></div><div class="body"></div>';
+      const s0 = screens[1] || screens[0];
+      Object.assign(d.style, { left: (s0.x + s0.w / 2) + "%", top: (s0.y + s0.h / 2) + "%", width: "0%", height: "0%" });
+      el.appendChild(d); return pool[id] = d;
+    }
+    function show(scene) {
+      const seen = new Set();
+      scene.wins.forEach((w, k) => {
+        const s = screens[w.s], d = win(w.id); seen.add(w.id);
+        d.className = "w " + (w.kind || "") + (scene.snap ? " snap" : "") + (w.miss ? " miss" : "");
+        d.style.setProperty("--c", C[w.c] || C.term);
+        d.querySelector("span").textContent = w.t;
+        const gap = scene.snap ? .35 : 0;
+        Object.assign(d.style, { left: (s.x + w.x * s.w + gap) + "%", top: (s.y + w.y * s.h + gap) + "%", width: Math.max(0, w.w * s.w - 2 * gap) + "%", height: Math.max(0, w.h * s.h - 2 * gap) + "%",
+          transform: w.r ? "rotate(" + w.r + "deg)" : "none", zIndex: w.z || k + 1 });
+      });
+      Object.keys(pool).forEach(id => { if (!seen.has(id)) pool[id].classList.add("gone"); });
+      screens.forEach((s, i) => s.el.classList.toggle("lit", !!scene.snap && scene.wins.some(w => w.s === i)));
+      if (scene.tag) { const s = screens[scene.tag.s]; tag.textContent = scene.tag.t; tag.style.left = s.x + "%"; tag.style.top = (s.y - 0.2) + "%"; tag.style.opacity = 1; } else tag.style.opacity = 0;
+      say.innerHTML = scene.say || "";
+      if (scene.snap) { flash.classList.add("on"); setTimeout(() => flash.classList.remove("on"), 700); }
+    }
+    return { show };
+  }
+  const H2L = [0, 0, .5, 1], H2R = [.5, 0, .5, 1];
+  const box = (x, y, w, h) => ({ x, y, w, h });
+  const at = (id, s, b, t, c, kind, extra) => Object.assign({ id, s, t, c, kind }, Array.isArray(b) ? box(...b) : b, extra || {});
+
+  // Hero: three screens. Messy, then back in place, then "after a restart" messy again.
+  const heroScreens = [{ name: "Left", x: 0, y: 14, w: 30, h: 60 }, { name: "Main", x: 33, y: 6, w: 38, h: 76 }, { name: "Right", x: 74, y: 14, w: 26, h: 60 }];
+  const hero = Desk($("#hero"), heroScreens);
+  const tidy = [
+    at("a", 1, [0, 0, .5, 1], "app.tsx - VS Code", "code", "code"),
+    at("b", 1, [.5, 0, .5, .5], "localhost:3000 - Chrome", "web"),
+    at("c", 1, [.5, .5, .5, .5], "npm run dev - Terminal", "term", "code"),
+    at("d", 0, [0, 0, 1, .5], "Claude - API refactor", "ai", "chat"),
+    at("e", 0, [0, .5, 1, .5], "ChatGPT", "gpt", "chat"),
+    at("f", 2, [0, 0, 1, .6], "Checkout - Figma", "design", "canvas"),
+    at("g", 2, [0, .6, 1, .4], "#launch - Slack", "chat"),
+  ];
+  const messy = [
+    at("a", 1, [.05, .1, .55, .6], "app.tsx - VS Code", "code", "code", { r: -1.5, z: 3 }),
+    at("b", 1, [.3, .25, .5, .5], "localhost:3000 - Chrome", "web", "", { r: 1, z: 5 }),
+    at("c", 1, [.15, .5, .45, .4], "npm run dev - Terminal", "term", "code", { r: -.5, z: 6 }),
+    at("d", 1, [.45, .05, .5, .45], "Claude - API refactor", "ai", "chat", { r: 2, z: 4 }),
+    at("e", 1, [.08, .3, .42, .5], "ChatGPT", "gpt", "chat", { r: -2, z: 7 }),
+    at("f", 1, [.4, .45, .55, .5], "Checkout - Figma", "design", "canvas", { r: 1.5, z: 8 }),
+    at("g", 1, [.6, .6, .35, .35], "#launch - Slack", "chat", "", { r: -1, z: 9 }),
+  ];
+  const heroScenes = [
+    { wins: messy, say: "After a restart: <b>everything on one screen</b>" },
+    { wins: tidy, snap: true, tag: { s: 1, t: "Deploy \u00b7 Work" }, say: "<b>One click</b>: every window back in its place" },
+  ];
+  let hk = 0;
+  hero.show(calm ? heroScenes[1] : heroScenes[0]);
+  if (!calm) setInterval(() => { hk = (hk + 1) % heroScenes.length; hero.show(heroScenes[hk]); }, 3200);
+
+  // ---------------------------------------------------------------- use cases
+  const useScreens = [{ name: "Left", x: 0, y: 8, w: 31, h: 56 }, { name: "Main", x: 33, y: 4, w: 38, h: 76 }, { name: "Right", x: 73, y: 8, w: 27, h: 56 }, { name: "Laptop", x: 40, y: 85, w: 24, h: 15 }];
+  const U = [
+    { k: "Developers", h: "One group per project. Switch in one click.", p: "Editor, terminal and the page on localhost go together. So do the docs, the pull request and the AI that helps you.",
+      li: ["<b>Deploy a project</b> and its editor, terminal and browser snap back where you had them.", "<b>After a reboot</b> each window goes into its place as it opens. Nothing to drag.", "<b>Bring to front</b> a group that is buried under another, without moving anything."],
+      wins: [at("a", 1, [0, 0, .62, 1], "shop - VS Code", "code", "code"), at("b", 1, [.62, 0, .38, .5], "localhost:3000", "web"), at("c", 1, [.62, .5, .38, .5], "npm run dev", "term", "code"),
+             at("d", 0, H2L, "Docs - Edge", "web"), at("e", 0, H2R, "Pull request #42", "web"), at("f", 2, [0, 0, 1, .55], "Claude Code", "ai", "chat"), at("g", 2, [0, .55, 1, .45], "Postman", "chat")] },
+    { k: "Trading & analysis", h: "Six screens of charts, back after every update.", p: "A driver update or a new dock throws every chart onto one screen. Brinback puts each back on its screen, at its size.",
+      li: ["<b>Save &ldquo;Market open&rdquo;</b> as a layout and return to it every morning.", "<b>Stack all on main</b> when the screens changed under you, then deploy.", "<b>Several groups at once</b>: tick them and deploy them together."],
+      wins: [at("a", 1, [0, 0, .5, .5], "BTCUSD - 1h", "chart", "chart"), at("b", 1, [.5, 0, .5, .5], "ETHUSD - 4h", "chart", "chart"), at("c", 1, [0, .5, .5, .5], "SPX - 1d", "chart", "chart"), at("d", 1, [.5, .5, .5, .5], "Order book", "sheet"),
+             at("e", 0, [0, 0, 1, 1], "Portfolio.xlsx", "sheet"), at("f", 2, [0, 0, 1, .5], "News", "web"), at("g", 2, [0, .5, 1, .5], "Watchlist", "chart", "chart")] },
+    { k: "Design", h: "The canvas wide, the live page beside it.", p: "Design tools want room. Keep the canvas wide and narrow, references on the side, feedback where you can see it.",
+      li: ["<b>Arrange &ldquo;wide and narrow&rdquo;</b>: Figma on two thirds, the preview on one.", "<b>Show on screen</b> draws where each window goes, on your real monitors.", "<b>Replace</b> a window in a group with another, the place stays."],
+      wins: [at("a", 1, [0, 0, .67, 1], "Checkout - Figma", "design", "canvas"), at("b", 1, [.67, 0, .33, 1], "Preview - Chrome", "web"),
+             at("c", 0, [0, 0, 1, .5], "References", "media", "canvas"), at("d", 0, [0, .5, 1, .5], "Brand guide.pdf", "note"), at("e", 2, [0, 0, 1, 1], "#design - Slack", "chat")] },
+    { k: "Research & writing", h: "Browser windows come back with their tabs.", p: "Chrome, Edge and Brave windows in a group reopen with the tabs they had, straight into their place.",
+      li: ["<b>Open what is missing</b>: a closed Chrome window comes back with its tabs.", "<b>Search by name</b> across every window on every screen.", "<b>Saved layouts</b> for each piece of work: &ldquo;Thesis&rdquo;, &ldquo;Article&rdquo;."],
+      wins: [at("a", 1, [0, 0, .5, 1], "Draft.docx - Word", "note"), at("b", 1, [.5, 0, .5, 1], "Sources - Chrome (12 tabs)", "web"),
+             at("c", 0, [0, 0, 1, 1], "Notes - Notion", "note"), at("d", 2, [0, 0, 1, .5], "Paper.pdf", "note"), at("e", 2, [0, .5, 1, .5], "Old window", "web", "", { miss: true })] },
+    { k: "Support & ops", h: "Your shift, laid out the same every day.", p: "Queues, inbox and dashboards where your eyes expect them, and a call window you can bring up and send away.",
+      li: ["<b>Minimize a group</b> when the call ends, <b>bring it to front</b> when the next starts.", "<b>Auto-restore</b> puts the inbox back in its place whenever Outlook starts.", "<b>Undo</b> the last step with <kbd>Ctrl</kbd>+<kbd>Z</kbd> if a click went wrong."],
+      wins: [at("a", 1, [0, 0, .5, 1], "Tickets", "chart", "chat"), at("b", 1, [.5, 0, .5, 1], "Inbox - Outlook", "web"), at("c", 0, [0, 0, 1, .5], "Status dashboard", "chart", "chart"), at("d", 0, [0, .5, 1, .5], "Teams", "chat"),
+             at("e", 2, [0, 0, 1, 1], "Runbook - Notion", "note"), at("f", 3, [0, 0, 1, 1], "Zoom", "media")] },
+    { k: "Streaming & video", h: "Every panel where it was when you went live.", p: "OBS, chat, the editor, the music. Arrange them once, keep them as a group, and they are back for the next stream.",
+      li: ["<b>Real snap groups</b>, so Alt+Tab shows the group as one.", "<b>Bring to front</b> puts every window of the group on top, without moving them.", "<b>Show on screen</b> to check the layout before you go live."],
+      wins: [at("a", 1, [0, 0, 1, .65], "OBS Studio", "media", "canvas"), at("b", 1, [0, .65, .5, .35], "Stream chat", "chat", "chat"), at("c", 1, [.5, .65, .5, .35], "Spotify", "sheet"),
+             at("d", 0, [0, 0, 1, 1], "Premiere Pro", "media", "canvas"), at("e", 2, [0, 0, 1, 1], "Dashboard", "chart", "chart")] },
+    { k: "Claude & ChatGPT", h: "Many sessions, grouped by what they are about.", p: "Brinback reads what each Claude session is about from the Claude app's files on your computer, and sorts them for you.",
+      li: ["<b>Search what was said</b> in every session, open or closed, and bring its whole group.", "<b>Organize sessions</b> by topic, or tell it your own areas in a sentence.", "<b>See who is working</b>: a pulsing dot where Claude is in a turn."],
+      wins: [at("a", 1, [0, 0, .5, .5], "Claude - Website", "ai", "chat"), at("b", 1, [.5, 0, .5, .5], "Claude - Pricing", "ai", "chat"), at("c", 1, [0, .5, .5, .5], "Claude - Copy", "ai", "chat"), at("d", 1, [.5, .5, .5, .5], "ChatGPT", "gpt", "chat"),
+             at("e", 0, [0, 0, 1, .5], "Claude - Pitch deck", "ai", "chat"), at("f", 0, [0, .5, 1, .5], "Claude - Market", "ai", "chat"), at("g", 2, [0, 0, 1, 1], "Claude Code - API", "ai", "code")] },
+  ];
+  const udesk = Desk($("#udesk"), useScreens);
+  let ui = 0, utimer = null;
+  $("#utabs").innerHTML = U.map((u, i) => '<button data-u="' + i + '">' + u.k + '</button>').join("");
+  function useShow(i) {
+    ui = i; const u = U[i];
+    document.querySelectorAll("#utabs button").forEach((b, k) => b.classList.toggle("on", k === i));
+    $("#ucopy").innerHTML = '<div class="fade"><h3>' + u.h + '</h3><p>' + u.p + '</p><ul>' + u.li.map(l => "<li>" + l + "</li>").join("") + '</ul></div>';
+    udesk.show({ wins: u.wins, snap: true, tag: { s: 1, t: u.k } });
+  }
+  function useAuto() { clearInterval(utimer); if (!calm) utimer = setInterval(() => useShow((ui + 1) % U.length), 6500); }
+  $("#utabs").addEventListener("click", e => { const b = e.target.closest("[data-u]"); if (!b) return; useShow(+b.dataset.u); useAuto(); });
+  useShow(0); useAuto();
+
+  // ---------------------------------------------------------------- the four ways (small loops)
+  const minis = {
+    snap: [[["8%", "20%", "40%", "50%"], ["40%", "30%", "45%", "55%"]], [["2%", "4%", "47%", "92%", "s"], ["51%", "4%", "47%", "92%", "s"]]],
+    box: [[["8%", "14%", "30%", "38%"], ["44%", "12%", "26%", "34%"], ["16%", "58%", "34%", "34%"], ["62%", "56%", "30%", "36%"]]],
+    arrange: [[["6%", "14%", "26%", "40%"], ["38%", "40%", "26%", "40%"], ["68%", "18%", "26%", "40%"]], [["2%", "4%", "47%", "92%", "s"], ["51%", "4%", "47%", "44%", "s"], ["51%", "52%", "47%", "44%", "s"]]],
+    say: [[["4%", "40%", "40%", "54%"], ["50%", "44%", "44%", "50%"]], [["2%", "36%", "47%", "60%", "s"], ["51%", "36%", "47%", "60%", "s"]]],
+  };
+  document.querySelectorAll("[data-mini]").forEach(el => {
+    const kind = el.dataset.mini, st = minis[kind];
+    const n = st[0].length; for (let k = 0; k < n; k++) el.appendChild(document.createElement("i"));
+    const is = el.querySelectorAll("i");
+    let bx, cur, typed;
+    if (kind === "box") { bx = document.createElement("div"); bx.className = "box"; el.appendChild(bx); cur = document.createElement("div"); cur.className = "cur"; el.appendChild(cur); }
+    if (kind === "say") { typed = document.createElement("div"); typed.className = "typed"; el.appendChild(typed); }
+    const put = s => is.forEach((d, k) => { const v = s[k]; Object.assign(d.style, { left: v[0], top: v[1], width: v[2], height: v[3] }); d.classList.toggle("s", v[4] === "s"); });
+    let phase = 0;
+    function step() {
+      if (kind === "box") {
+        const sel = phase % 2 === 1;
+        Object.assign(bx.style, sel ? { left: "4%", top: "8%", width: "70%", height: "48%", opacity: 1 } : { left: "4%", top: "8%", width: "0%", height: "0%", opacity: 0 });
+        Object.assign(cur.style, sel ? { left: "74%", top: "56%" } : { left: "4%", top: "8%" });
+        is.forEach((d, k) => d.classList.toggle("s", sel && k < 2));
+        put(st[0]); is.forEach((d, k) => d.classList.toggle("s", sel && k < 2));
+      } else if (kind === "say") {
+        const txt = "side by side on Main";
+        if (phase % 2 === 0) { put(st[0]); let k = 0; typed.textContent = ""; const t = setInterval(() => { typed.textContent = txt.slice(0, ++k); if (k >= txt.length) clearInterval(t); }, 55); }
+        else put(st[1]);
+      } else put(st[phase % st.length]);
+      phase++;
+    }
+    step();
+    if (!calm) setInterval(step, kind === "say" ? 1900 : 1600);
+  });
+
+  // Count-up numbers.
+  const cio = new IntersectionObserver(es => es.forEach(e => {
+    if (!e.isIntersecting) return; cio.unobserve(e.target);
+    const to = +e.target.dataset.count; if (calm || !to) { e.target.textContent = to; return; }
+    const t0 = performance.now(); const f = t => { const p = Math.min(1, (t - t0) / 1100); e.target.textContent = Math.round(to * (1 - Math.pow(1 - p, 3))); if (p < 1) requestAnimationFrame(f); }; requestAnimationFrame(f);
+  }));
+  document.querySelectorAll("[data-count]").forEach(el => cio.observe(el));
+
+  // ---------------------------------------------------------------- the tour
+  const T = [
+    ["map", "The map", "Every screen to scale, where it really sits. Pick a group and the map zooms to it; every app counts, not only Claude."],
+    ["pick", "Pick, arrange, save", "Drag a box around windows, choose a layout, name the group. The windows become a Windows snap group."],
+    ["missing", "Open what is missing", "A dashed window is not open. Open brings it back into its place: an app by its program, a browser window with its tabs. Or replace it."],
+    ["search", "Search everything", "By name or by what was said in a Claude session, open or closed. Bring the whole group of a result, or ask Claude to pick by topic."],
+    ["tell", "Tell it what to do", "A sentence in the box at the top. Claude turns it into Brinback's own actions; one Undo puts all of it back."],
+    ["organize", "Organize in your words", "Say which sessions go on which screens. You see the plan before anything moves, and the areas are kept for next time."],
+    ["history", "Undo anything", "Every step Brinback took is in History. Put any of them back, or return to a layout you saved by name."],
+    ["working", "Who is working", "Sessions where Claude is in a turn, or a background agent runs, pulse - and come to the front with their group."],
+  ];
+  const vid = $("#vid"), chap = $("#chap");
+  chap.innerHTML = T.map((t, i) => '<li data-i="' + i + '"><span class="k">0' + (i + 1) + '</span><b>' + t[1] + '</b><small>' + t[2] + '</small><span class="pg"></span></li>').join("");
+  let ti = 0, playing = true, inView = false;
+  function load(i, play) {
+    ti = (i + T.length) % T.length;
+    chap.querySelectorAll("li").forEach((li, k) => { li.classList.toggle("on", k === ti); li.querySelector(".pg").style.width = k < ti ? "0" : "0"; });
+    vid.poster = "media/" + T[ti][0] + ".jpg";
+    vid.src = "media/" + T[ti][0] + ".mp4";
+    $("#now").textContent = "0" + (ti + 1) + " / 0" + T.length + " \u00b7 " + T[ti][1];
+    if (play && playing && inView) vid.play().catch(() => {});
+    const li = chap.children[ti]; if (li && innerWidth < 980) li.scrollIntoView({ block: "nearest", inline: "center", behavior: "smooth" });
+  }
+  vid.addEventListener("timeupdate", () => { const p = vid.duration ? vid.currentTime / vid.duration : 0; const pg = chap.children[ti] && chap.children[ti].querySelector(".pg"); if (pg) pg.style.width = (p * 100) + "%"; });
+  vid.addEventListener("ended", () => load(ti + 1, true));
+  chap.addEventListener("click", e => { const li = e.target.closest("li"); if (!li) return; playing = true; setPlay(); load(+li.dataset.i, true); });
+  $("#prev").onclick = () => load(ti - 1, true);
+  $("#next").onclick = () => load(ti + 1, true);
+  function setPlay() { $("#play").innerHTML = playing ? "&#10074;&#10074;" : "&#9654;"; $("#play").title = playing ? "Pause" : "Play"; }
+  $("#play").onclick = () => { playing = !playing; setPlay(); if (playing) vid.play().catch(() => {}); else vid.pause(); };
+  vid.addEventListener("click", () => $("#play").click());
+  new IntersectionObserver(es => es.forEach(e => { inView = e.isIntersecting; if (inView && playing && !calm) vid.play().catch(() => {}); else vid.pause(); }), { threshold: .35 }).observe(vid);
+  if (calm) playing = false, setPlay();
+  load(0, false);
+})();
 </script>
 </body>
 </html>
