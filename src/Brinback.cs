@@ -52,7 +52,7 @@ namespace Brinback
     // compares it with the tag of the latest release.
     static class AppInfo
     {
-        public const string Version = "1.9.4";
+        public const string Version = "1.9.5";
         public const string Repo = "Balkaris-ch/brinback";
     }
 
@@ -3985,7 +3985,17 @@ namespace Brinback
             s.Ms = (long)(DateTime.UtcNow - new DateTime(1970, 1, 1, 0, 0, 0, DateTimeKind.Utc)).TotalMilliseconds;
             lock (gate)
             {
-                Load().Steps.Add(s);
+                // The same change again within two minutes, with no window moved (a kept snap
+                // group following its windows, over and over): one step. It keeps the groups as
+                // they were before the first one - what Undo should put back.
+                var last = Load().Steps.LastOrDefault();
+                if (last != null && last.What == s.What && !last.Undone && last.Undoes == null && s.Undoes == null &&
+                    last.Moved.Count == 0 && s.Moved.Count == 0 && s.Ms - last.Ms < 120000)
+                {
+                    last.Ms = s.Ms; Write();
+                    return;
+                }
+                F.Steps.Add(s);
                 if (F.Steps.Count > Keep) F.Steps.RemoveRange(0, F.Steps.Count - Keep);
                 Write();
             }
@@ -4655,13 +4665,23 @@ namespace Brinback
             }
         }
 
-        static bool Moved(List<Slot> a, List<Slot> b)
+        // Windows with the same name (two ChatGPT windows are both "ChatGPT") are paired by place:
+        // up to 1.9.4 both were held against the first one, so the layout always looked changed,
+        // was saved again every few seconds and filled History with "followed its windows".
+        public static bool Moved(List<Slot> a, List<Slot> b)
         {
             if (a.Count != b.Count) return true;
-            foreach (var x in b)
+            var ga = a.GroupBy(KeyOf).ToDictionary(g => g.Key, g => g.OrderBy(s => s.X).ThenBy(s => s.Y).ThenBy(s => s.W).ToList());
+            foreach (var gb in b.GroupBy(KeyOf))
             {
-                var y = a.FirstOrDefault(s => KeyOf(s) == KeyOf(x));
-                if (y == null || Math.Abs(y.X - x.X) > 4 || Math.Abs(y.Y - x.Y) > 4 || Math.Abs(y.W - x.W) > 4 || Math.Abs(y.H - x.H) > 4) return true;
+                List<Slot> la;
+                var lb = gb.OrderBy(s => s.X).ThenBy(s => s.Y).ThenBy(s => s.W).ToList();
+                if (!ga.TryGetValue(gb.Key, out la) || la.Count != lb.Count) return true;
+                for (int i = 0; i < lb.Count; i++)
+                {
+                    Slot x = lb[i], y = la[i];
+                    if (Math.Abs(y.X - x.X) > 4 || Math.Abs(y.Y - x.Y) > 4 || Math.Abs(y.W - x.W) > 4 || Math.Abs(y.H - x.H) > 4) return true;
+                }
             }
             return false;
         }
