@@ -167,8 +167,9 @@ other app's windows too.
   afterwards is never fought.
 - **Shows it on your screens.** *Show on screen* draws a group's slots on the real monitors
   with the window names, for six seconds.
-- **Handles what is missing.** A window that is not open is drawn dashed. Click it to put any
-  other open window in that place; the slot keeps its position and size.
+- **Handles what is missing.** A window that is not open is drawn dashed. *Open* opens that
+  Claude session again, and with Auto on the group puts it back in its place. Or *replace* it:
+  put any other open window in that place; the slot keeps its position and size.
 - **Update positions.** Rearranged a group and like it better? *Update positions*.
 - **Keeps itself up to date.** When a newer release is out, *Update available* shows in the
   header and in the tray menu. One click downloads it, checks it and restarts, and an open

@@ -321,11 +321,13 @@
   .dmeta { margin-top: 8px; }
   .actions { display: flex; gap: 10px; flex-wrap: wrap; margin-left: auto; }
   .slots { margin-top: 18px; border-top: 1px solid var(--line); }
-  .slot { display: grid; grid-template-columns: 30px minmax(0, 1fr) 110px 110px 160px 30px; gap: 14px; align-items: center; padding: 11px 0; border-bottom: 1px solid var(--line); }
+  .slot { display: grid; grid-template-columns: 30px minmax(0, 1fr) 110px 110px 220px 30px; gap: 14px; align-items: center; padding: 11px 0; border-bottom: 1px solid var(--line); }
   .slot .ix { font: 500 10.5px/1 var(--mono); color: var(--mute-3); }
   .slot .st { font: 500 10px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; }
   .slot .st.ok { color: var(--signal); }
   .slot .st.no { color: var(--amber); }
+  .slot .miss { display: flex; gap: 6px; min-width: 0; }
+  .slot .miss select { flex: 1; min-width: 0; }
   .x { width: 28px; height: 28px; border: 0; background: none; color: var(--mute-3); cursor: pointer; border-radius: 2px; }
   .x:hover { color: var(--paper); background: var(--ink-3); }
   .hint { color: var(--mute); max-width: 640px; }
@@ -1180,7 +1182,7 @@ function renderStage() {
         const n = String(sl.i + 1).padStart(2, "0");
         const how = sl.layout ? "snap group" : sl.zone ? "snaps" : "placed";
         if (sl.open) tiles += tileHtml("on", r, sl.title, "open &middot; " + how, 'data-slot="' + sl.i + '" data-gm="' + esc(gr.id) + '"', n, "g");
-        else tiles += tileHtml("missing", r, sl.title, "not open &middot; replace", 'data-miss="' + sl.i + '" data-gm="' + esc(gr.id) + '"', n);
+        else tiles += tileHtml("missing", r, sl.title, "not open &middot; open or replace", 'data-miss="' + sl.i + '" data-gm="' + esc(gr.id) + '"', n);
       }
     }
     html += '<div class="mon' + (dim ? " dim" : "") + '" data-mon="' + m.i + '" style="left:' + cd.left.toFixed(1) + 'px;top:' + cd.top.toFixed(1) + 'px;width:' + cd.w.toFixed(1) + 'px;height:' + cd.h.toFixed(1) + 'px">' +
@@ -1399,7 +1401,8 @@ function renderDetail() {
         '<span class="meta">' + esc(monName(s.mon)) + '</span>' +
         '<span class="meta">' + s.w + ' &times; ' + s.h2 + (s.max ? " max" : "") + '</span>' +
         (s.open ? '<span class="st ok">open &middot; ' + (s.layout ? 'snap group' : s.zone ? 'snaps' : 'placed') + '</span>'
-                : '<select class="dark" data-replace="' + s.i + '">' + opts + '</select>') +
+                : '<span class="miss"><button class="btn" data-openslot="' + s.i + '" title="Open this session in Claude' + (gr.auto ? ' - it goes back into its place when it opens' : '') + '">Open</button>' +
+                  '<select class="dark" data-replace="' + s.i + '">' + opts + '</select></span>') +
         '<button class="x" title="Remove from group" data-remove="' + s.i + '">&times;</button>' +
       '</div>';
     }).join("") + '</div>' +
@@ -1407,7 +1410,7 @@ function renderDetail() {
       (nLayout ? '<b>Snap group</b>: windows that together fill a screen are deployed through Snap Layouts and Snap Assist, the way you would do it by hand - so Windows makes them one group, listed as a Group in the taskbar and in Alt+Tab. ' : '') +
       (nZone ? '<b>Snaps</b>: snapped to its half or quarter on its own. ' : '') +
       (nPlaced ? '<b>Placed</b>: put at its exact position and size - for windows that do not fill a screen together. ' : '') + '</p>' +
-    (missing ? '<p class="hint" style="margin-top:10px">A dashed slot is a window that is not open. Click it on the map, or use <b>Replace with</b>, to put another open window in that place.</p>' : ''));
+    (missing ? '<p class="hint" style="margin-top:10px">A dashed slot is a window that is not open. <b>Open</b> opens that session in Claude again' + (gr.auto ? ', and the group puts it back in its place' : '') + '. Or click it on the map, or use <b>Replace with</b>, to put another open window in that place.</p>' : ''));
 }
 
 // ------------------------------------------------------------------ interaction
@@ -2248,13 +2251,15 @@ function openReplace(index, rect) {
   pop = document.createElement("div");
   pop.className = "pop";
   pop.innerHTML = '<div class="ph"><div class="cap">Not open</div><div style="margin-top:8px;font-weight:500">' + esc(slot.title) +
-    '</div><div class="meta" style="margin-top:6px">Put another open window in its place:</div></div>' +
+    '</div><button class="btn primary" data-openslot="' + index + '" style="margin-top:10px;width:100%">Open it in Claude</button>' +
+    '<div class="meta" style="margin-top:10px">Or put another open window in its place:</div></div>' +
     (cands.length ? cands.map(w => '<div class="pi" data-h="' + w.h + '"><span>' + esc(w.title) + '</span><span class="meta">' + esc(monName(w.mon)) + '</span></div>').join("")
                   : '<div class="pi" style="cursor:default;color:var(--mute)">No other windows open.</div>');
   const x = Math.min(window.innerWidth - 330, Math.max(10, rect.left));
   const y = Math.min(window.innerHeight - 370, Math.max(68, rect.top));
   pop.style.left = x + "px"; pop.style.top = y + "px";
   pop.addEventListener("click", e => {
+    if (e.target.closest("[data-openslot]")) { closePop(); run("openSlot", { id: gr.id, index }); return; }
     const it = e.target.closest("[data-h]"); if (!it) return;
     closePop();
     run("replace", { id: gr.id, index, handle: it.getAttribute("data-h") });
@@ -2267,6 +2272,8 @@ $("#detail").addEventListener("click", async e => {
   const gr = view.kind === "group" ? S.groups.find(x => x.id === view.id) : null;
 
   if (id === "clearPicked") { picked.clear(); render(); }
+  const os = e.target.closest("[data-openslot]");
+  if (os && gr) { run("openSlot", { id: gr.id, index: +os.getAttribute("data-openslot") }); return; }
   const fl = e.target.closest("[data-filter]");
   if (fl) { setFilter(fl.getAttribute("data-filter")); return; }
   if (id === "frontWorking") { bringWorking(false); return; }

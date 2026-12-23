@@ -52,7 +52,7 @@ namespace Brinback
     // compares it with the tag of the latest release.
     static class AppInfo
     {
-        public const string Version = "1.9.2";
+        public const string Version = "1.9.3";
         public const string Repo = "Balkaris-ch/brinback";
     }
 
@@ -5112,6 +5112,14 @@ namespace Brinback
         }
 
         static string S(Dictionary<string, object> b, string k) { object v; return b.TryGetValue(k, out v) && v != null ? v.ToString() : null; }
+        // The Claude app's link for a session: by its key, or a terminal conversation by its id.
+        static string SessionUrl(string key, string cli)
+        {
+            if (!string.IsNullOrEmpty(key) && Regex.IsMatch(key, "^local_[A-Za-z0-9-]{1,64}$")) return "claude://code/continue?session=" + key;
+            if (!string.IsNullOrEmpty(cli) && Regex.IsMatch(cli, "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$")) return "claude://resume?session=" + cli;
+            return null;
+        }
+
         static bool B(Dictionary<string, object> b, string k) { object v; return b.TryGetValue(k, out v) && v is bool && (bool)v; }
         static int I(Dictionary<string, object> b, string k) { object v; return b.TryGetValue(k, out v) && v != null ? Convert.ToInt32(v) : -1; }
         static List<string> L(Dictionary<string, object> b, string k)
@@ -5525,14 +5533,39 @@ namespace Brinback
                     // A session that is not open, from the search: the Claude app opens it. One it
                     // knows by its key; a conversation it has no record of (run in a terminal) it
                     // takes in first.
-                    string key = S(b, "key"), cli = S(b, "cli"), url;
-                    if (!string.IsNullOrEmpty(key) && Regex.IsMatch(key, "^local_[A-Za-z0-9-]{1,64}$")) url = "claude://code/continue?session=" + key;
-                    else if (!string.IsNullOrEmpty(cli) && Regex.IsMatch(cli, "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$")) url = "claude://resume?session=" + cli;
-                    else return Fail(400, "That session cannot be opened from here.");
+                    string url = SessionUrl(S(b, "key"), S(b, "cli"));
+                    if (url == null) return Fail(400, "That session cannot be opened from here.");
                     try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
                     catch (Exception e) { return Fail(500, "The Claude app did not open it: " + e.Message); }
                     Log.Write("open: a session that was not open, in the Claude app");
                     return Ok("Opening it in Claude \u2026");
+                }
+                case "openSlot":
+                {
+                    // A group member that is not open: open its session in Claude. The group knows
+                    // it by its session id; an older slot without one is looked up by its name
+                    // among the closed sessions. With Auto on, the group puts it back in its place.
+                    string sid, title, name; bool auto;
+                    lock (Store.Gate)
+                    {
+                        var g = Store.Find(S(b, "id"));
+                        int i = I(b, "index");
+                        if (g == null || i < 0 || i >= g.Slots.Count) return Fail(404, "No such slot.");
+                        sid = g.Slots[i].SessionId; title = g.Slots[i].Title; name = g.Name; auto = g.Auto;
+                    }
+                    string url = SessionUrl(sid, null);
+                    if (url == null && !string.IsNullOrWhiteSpace(title))
+                    {
+                        var openKeys = new HashSet<string>(Topics.OpenSessions(Desk.List(Desk.Monitors())).Where(x => x.Value != null).Select(x => x.Value));
+                        var hit = Topics.Every.Find(title.Trim().ToLowerInvariant(), openKeys, 25)
+                            .FirstOrDefault(h => string.Equals((h.Title ?? "").Trim(), title.Trim(), StringComparison.OrdinalIgnoreCase));
+                        if (hit != null) url = SessionUrl(hit.Key, hit.Cli);
+                    }
+                    if (url == null) return Fail(404, "Brinback does not know which Claude session this was. Open it yourself, or replace it with an open window.");
+                    try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+                    catch (Exception e) { return Fail(500, "The Claude app did not open it: " + e.Message); }
+                    Log.Write("open: a group member that was not open, in the Claude app");
+                    return Ok("Opening it in Claude \u2026" + (auto ? " " + name + " puts it back in its place when it opens." : ""));
                 }
                 case "organizePlan":
                 {
