@@ -393,7 +393,7 @@
   .sres .why { color: var(--signal); font-size: 12px; margin-top: 4px; }
   .sres .sf a { color: var(--paper); cursor: pointer; text-decoration: underline; }
   .sres .sf.warn { color: var(--amber); }
-  /* sessions that are not open: a click opens them in Claude */
+  /* sessions that are not open: a click opens them in a window of their own */
   .sres .sx { padding: 12px 16px 6px; border-top: 1px solid var(--line-2); font: 500 10px/1.3 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--mute-2); }
   .sres .sr.cl .t span:first-child { opacity: .9; }
   .sres .sr.cl .open { font: 500 10px/1.3 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--signal); white-space: nowrap; }
@@ -1182,7 +1182,7 @@ function renderStage() {
         const n = String(sl.i + 1).padStart(2, "0");
         const how = sl.layout ? "snap group" : sl.zone ? "snaps" : "placed";
         if (sl.open) tiles += tileHtml("on", r, sl.title, "open &middot; " + how, 'data-slot="' + sl.i + '" data-gm="' + esc(gr.id) + '"', n, "g");
-        else tiles += tileHtml("missing", r, sl.title, "not open &middot; open or replace", 'data-miss="' + sl.i + '" data-gm="' + esc(gr.id) + '"', n);
+        else tiles += tileHtml("missing", r, sl.title, sl.inMain ? "in Claude's main window &middot; own window or replace" : "not open &middot; open or replace", 'data-miss="' + sl.i + '" data-gm="' + esc(gr.id) + '"', n);
       }
     }
     html += '<div class="mon' + (dim ? " dim" : "") + '" data-mon="' + m.i + '" style="left:' + cd.left.toFixed(1) + 'px;top:' + cd.top.toFixed(1) + 'px;width:' + cd.w.toFixed(1) + 'px;height:' + cd.h.toFixed(1) + 'px">' +
@@ -1226,7 +1226,7 @@ function applyHover() {
     el.className = "pv" + (!sl.open ? " miss" : there ? "" : " away");
     Object.assign(el.style, { left: r.l + "px", top: r.t + "px", width: (r.r - r.l) + "px", height: (r.b - r.t) + "px" });
     if (r.r - r.l > 40 && r.b - r.t > 26)
-      el.innerHTML = '<div class="t">' + esc(sl.title) + '</div><div class="s">' + (!sl.open ? "not open" : there ? "in place" : "goes here") + '</div>';
+      el.innerHTML = '<div class="t">' + esc(sl.title) + '</div><div class="s">' + (!sl.open ? (sl.inMain ? "in Claude's main window" : "not open") : there ? "in place" : "goes here") + '</div>';
     host.appendChild(el);
   }
 }
@@ -1372,7 +1372,7 @@ function renderDetail() {
   const gr = S.groups.find(x => x.id === view.id);
   if (!gr) { view = { kind: "live" }; return renderDetail(); }
   $("#viewLabel").textContent = "Group - " + gr.name;
-  const missing = gr.slots.filter(s => !s.open).length;
+  const missing = gr.slots.filter(s => !s.open).length, inMain = gr.slots.filter(s => !s.open && s.inMain).length;
   const used = new Set(gr.slots.filter(s => s.open).map(s => s.h));
   const candidates = winsInScope().filter(w => !used.has(w.h));
   const nLayout = gr.slots.filter(s => s.layout).length, nZone = gr.slots.filter(s => !s.layout && s.zone).length, nPlaced = gr.slots.length - nLayout - nZone;
@@ -1380,7 +1380,7 @@ function renderDetail() {
   const screens = [...new Set(gr.slots.map(s => monName(s.mon)))].join(" + ");
   setHTML(el,
     '<div class="dhead"><div><div class="dtitle"><input id="renameIn" value="' + esc(gr.name) + '" autocomplete="off"></div>' +
-    '<div class="dmeta meta"><b>' + gr.open + '</b>/' + gr.slots.length + ' open' + (missing ? ' &middot; <span style="color:var(--amber)">' + missing + ' not open</span>' : '') +
+    '<div class="dmeta meta"><b>' + gr.open + '</b>/' + gr.slots.length + ' open' + (missing > inMain ? ' &middot; <span style="color:var(--amber)">' + (missing - inMain) + ' not open</span>' : '') + (inMain ? ' &middot; <span style="color:var(--amber)">' + inMain + " in Claude's main window</span>" : '') +
     ' &middot; ' + esc(screens) + ' &middot; saved ' + esc(gr.saved || "") + '</div>' +
     '<div class="dmeta meta" style="margin-top:2px">Deploys ' + how + '</div></div>' +
     '<div class="actions">' +
@@ -1401,7 +1401,7 @@ function renderDetail() {
         '<span class="meta">' + esc(monName(s.mon)) + '</span>' +
         '<span class="meta">' + s.w + ' &times; ' + s.h2 + (s.max ? " max" : "") + '</span>' +
         (s.open ? '<span class="st ok">open &middot; ' + (s.layout ? 'snap group' : s.zone ? 'snaps' : 'placed') + '</span>'
-                : '<span class="miss">' + (s.kind ? '<button class="btn" data-openslot="' + s.i + '" title="' + esc(openWhat(s)) + ' - it goes into its place when it opens">Open</button>' : '') +
+                : '<span class="miss">' + (s.kind ? '<button class="btn" data-openslot="' + s.i + '" title="' + esc(openWhat(s)) + ' - it goes into its place when it opens">' + (s.inMain ? "Own window" : "Open") + '</button>' : '') +
                   '<select class="dark" data-replace="' + s.i + '">' + opts + '</select></span>') +
         '<button class="x" title="Remove from group" data-remove="' + s.i + '">&times;</button>' +
       '</div>';
@@ -1410,7 +1410,7 @@ function renderDetail() {
       (nLayout ? '<b>Snap group</b>: windows that together fill a screen are deployed through Snap Layouts and Snap Assist, the way you would do it by hand - so Windows makes them one group, listed as a Group in the taskbar and in Alt+Tab. ' : '') +
       (nZone ? '<b>Snaps</b>: snapped to its half or quarter on its own. ' : '') +
       (nPlaced ? '<b>Placed</b>: put at its exact position and size - for windows that do not fill a screen together. ' : '') + '</p>' +
-    (missing ? '<p class="hint" style="margin-top:10px">A dashed slot is a window that is not open. <b>Open</b> opens it again - a Claude session in Claude, a Chrome or Edge window with the tabs it had, any other app by its program - and the window goes into its place. Or click it on the map, or use <b>Replace with</b>, to put another open window in that place.</p>' : ''));
+    (missing ? '<p class="hint" style="margin-top:10px">A dashed slot is a window that is not open. <b>Open</b> opens it again - a Claude session in a window of its own, a Chrome or Edge window with the tabs it had, any other app by its program - and the window goes into its place. Or click it on the map, or use <b>Replace with</b>, to put another open window in that place.</p>' : ''));
 }
 
 // ------------------------------------------------------------------ interaction
@@ -1754,9 +1754,9 @@ function renderSearch() {
                (asking ? '<button class="ai" disabled>Asking Claude \u2026</button>' : '');
   const cap = ai && !asking && !sClaude.problem ? 'Claude picked ' + plural(n + crow.length, "session") + ' about \u201c' + esc(sClaude.about || sClaude.q) + '\u201d'
             : n ? plural(n, "match", "matches") + ' &middot; click or Enter brings one to the front' : crow.length ? 'No open window - ' + plural(crow.length, "closed session") + ' below' : '';
-  // Closed sessions under the open ones: a click opens that session in Claude.
-  const closedHTML = !crow.length ? '' : '<div class="sx">Not open &middot; ' + plural(crow.length, "session") + ' &middot; click to open it in Claude</div>' +
-    crow.map(r => '<div class="sr cl" data-sopen="' + esc(r.key || "") + '" data-scli="' + esc(r.cli || "") + '" title="Opens this session in the Claude app">' +
+  // Closed sessions under the open ones: a click opens that session in its own window.
+  const closedHTML = !crow.length ? '' : '<div class="sx">Not open &middot; ' + plural(crow.length, "session") + ' &middot; click to open it in its own window</div>' +
+    crow.map(r => '<div class="sr cl" data-sopen="' + esc(r.key || "") + '" data-scli="' + esc(r.cli || "") + '" data-stitle="' + esc(r.title || "") + '" title="Opens this session in a window of its own">' +
       '<div class="t"><span>' + hl(r.title, query) + '</span><span class="open">Open</span></div>' +
       '<div class="sub">' + esc([r.folder, closedWhy(r), r.archived ? "archived" : "", ago(r.active)].filter(Boolean).join(" \u00b7 ")) + '</div>' +
       (r.snippet ? '<div class="snip" title="Where it was said">' + hl(r.snippet, query) + '</div>' : '') + '</div>').join("");
@@ -1818,7 +1818,7 @@ $("#sres").addEventListener("click", e => {
   const gb = e.target.closest("[data-sgrp]"); if (gb) { groupFromSearch(gb.getAttribute("data-sfor"), gb.getAttribute("data-sgrp")); return; }
   const sb = e.target.closest("[data-ssnap]"); if (sb) { groupFromSearch(sb.getAttribute("data-ssnap")); return; }
   const o = e.target.closest("[data-sopen]");
-  if (o) { run("openSession", { key: o.getAttribute("data-sopen"), cli: o.getAttribute("data-scli") }).catch(() => {}); return; }
+  if (o) { toast(OPENING); run("openSession", { key: o.getAttribute("data-sopen"), cli: o.getAttribute("data-scli"), title: o.getAttribute("data-stitle") }).catch(() => {}); return; }
   const r = e.target.closest("[data-sh]"); if (r) frontFromSearch(r.getAttribute("data-sh"));
 });
 $("#search").addEventListener("input", e => {
@@ -2242,14 +2242,22 @@ $("#canvas").addEventListener("dblclick", e => {
   if (h) { picked.delete(h); run("frontWindow", { handle: h }); }
 });
 
+// A Claude session takes a few seconds: it opens in the main window, moves out, and what was there comes back.
+const OPENING = "Opening it in its own window. Claude's main window shows it for a moment first - hands off the keyboard until it is there.";
+function openSlot(gr, index) {
+  const s = gr.slots[index];
+  if (s && s.kind === "claude") toast(OPENING);
+  run("openSlot", { id: gr.id, index }).catch(() => {});
+}
+
 // What Open does for a slot that is not open.
 function openWhat(s) {
-  if (s.kind === "claude") return "Open this session in Claude";
+  if (s.kind === "claude") return s.inMain ? "Move this session from Claude's main window to a window of its own" : "Open this session in a window of its own";
   if (s.kind === "browser") return "Open this browser window again" + (s.tabs ? " with its " + plural(s.tabs, "tab") : " with the tabs the browser noted down last");
   return "Start " + (s.process || "its program") + (/^chatgpt$/i.test(s.process || "") ? " - it opens on the chat it showed last" : "");
 }
 function openLabel(s) {
-  if (s.kind === "claude") return "Open it in Claude";
+  if (s.kind === "claude") return s.inMain ? "Give it its own window" : "Open it in its own window";
   if (s.kind === "browser") return s.tabs ? "Open it with its " + plural(s.tabs, "tab") : "Open it with its tabs";
   return "Start " + (s.process || "it");
 }
@@ -2262,7 +2270,7 @@ function openReplace(index, rect) {
   const cands = winsInScope().filter(w => !used.has(w.h));
   pop = document.createElement("div");
   pop.className = "pop";
-  pop.innerHTML = '<div class="ph"><div class="cap">Not open</div><div style="margin-top:8px;font-weight:500">' + esc(slot.title) +
+  pop.innerHTML = '<div class="ph"><div class="cap">' + (slot.inMain ? "In Claude's main window" : "Not open") + '</div><div style="margin-top:8px;font-weight:500">' + esc(slot.title) +
     '</div>' + (slot.kind ? '<button class="btn primary" data-openslot="' + index + '" style="margin-top:10px;width:100%" title="' + esc(openWhat(slot)) + '">' + esc(openLabel(slot)) + '</button>' : '') +
     '<div class="meta" style="margin-top:10px">Or put another open window in its place:</div></div>' +
     (cands.length ? cands.map(w => '<div class="pi" data-h="' + w.h + '"><span>' + esc(w.title) + '</span><span class="meta">' + esc(monName(w.mon)) + '</span></div>').join("")
@@ -2271,7 +2279,7 @@ function openReplace(index, rect) {
   const y = Math.min(window.innerHeight - 370, Math.max(68, rect.top));
   pop.style.left = x + "px"; pop.style.top = y + "px";
   pop.addEventListener("click", e => {
-    if (e.target.closest("[data-openslot]")) { closePop(); run("openSlot", { id: gr.id, index }); return; }
+    if (e.target.closest("[data-openslot]")) { closePop(); openSlot(gr, index); return; }
     const it = e.target.closest("[data-h]"); if (!it) return;
     closePop();
     run("replace", { id: gr.id, index, handle: it.getAttribute("data-h") });
@@ -2285,7 +2293,7 @@ $("#detail").addEventListener("click", async e => {
 
   if (id === "clearPicked") { picked.clear(); render(); }
   const os = e.target.closest("[data-openslot]");
-  if (os && gr) { run("openSlot", { id: gr.id, index: +os.getAttribute("data-openslot") }); return; }
+  if (os && gr) { openSlot(gr, +os.getAttribute("data-openslot")); return; }
   const fl = e.target.closest("[data-filter]");
   if (fl) { setFilter(fl.getAttribute("data-filter")); return; }
   if (id === "frontWorking") { bringWorking(false); return; }

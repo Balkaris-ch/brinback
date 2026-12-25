@@ -52,7 +52,7 @@ namespace Brinback
     // compares it with the tag of the latest release.
     static class AppInfo
     {
-        public const string Version = "1.9.5";
+        public const string Version = "1.9.6";
         public const string Repo = "Balkaris-ch/brinback";
     }
 
@@ -93,6 +93,7 @@ namespace Brinback
         [DllImport("user32.dll")] public static extern bool DestroyIcon(IntPtr h);
         [DllImport("user32.dll", EntryPoint = "IsWindowArranged")] static extern bool IsWindowArrangedRaw(IntPtr h);
         [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+        [DllImport("user32.dll")] public static extern uint MapVirtualKey(uint code, uint type);
         [DllImport("user32.dll")] public static extern bool BringWindowToTop(IntPtr h);
         [DllImport("user32.dll")] public static extern bool AttachThreadInput(uint a, uint b, bool attach);
         [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, IntPtr pid);
@@ -142,6 +143,12 @@ namespace Brinback
         public int VX, VY, VW, VH;      // DWM frame - what you actually see
         public bool Min, Max; public int Z; public int Mon = -1;
         public bool Snapped;            // arranged by Windows Snap Layouts, as opposed to just placed
+        // Claude's main window calls itself "<session> \u2014 Claude"; a session's own window just
+        // "<session>". Title is the session's name either way, Main tells them apart, and Shown is
+        // the title as it stands on the screen.
+        public bool Main;
+        public const string MainEnd = " \u2014 Claude";
+        public string Shown { get { return Main && Title != "Claude" ? Title + MainEnd : Title; } }
         public bool IsClaude { get { return string.Equals(Process, ClaudeProcess, StringComparison.OrdinalIgnoreCase); } }
         // The Claude desktop app's process. Tests set BRINBACK_CLAUDE_PROCESS to the name of a
         // throwaway window app, so they never touch real Claude windows.
@@ -258,6 +265,12 @@ namespace Brinback
 
                 var w = new Win();
                 w.Handle = h.ToInt64(); w.Title = title; w.Process = pn; w.Class = c; w.Pid = pid;
+                if (w.IsClaude)
+                {
+                    if (title.EndsWith(Win.MainEnd, StringComparison.Ordinal) && title.Length > Win.MainEnd.Length)
+                    { w.Main = true; w.Title = title.Substring(0, title.Length - Win.MainEnd.Length); }
+                    else if (title == "Claude") w.Main = true;
+                }
                 w.Min = N.IsIconic(h); w.Max = N.IsZoomed(h); w.Z = z++;
                 w.Snapped = !w.Min && !w.Max && N.IsArranged(h);
                 N.RECT r;
@@ -485,6 +498,15 @@ namespace Brinback
         static void Combo(ushort mod, ushort key, bool ext)
         {
             var seq = new[] { KeyIn(mod, false, false), KeyIn(key, false, ext), KeyIn(key, true, ext), KeyIn(mod, true, false) };
+            N.SendInput((uint)seq.Length, seq, Marshal.SizeOf(typeof(N.INPUT)));
+        }
+
+        // Alt+Shift+a letter, with the scan codes a real keyboard sends.
+        internal static void AltShift(ushort key)
+        {
+            const ushort shift = 0x10;
+            var seq = new[] { KeyIn(VK_ALT, false, false), KeyIn(shift, false, false), KeyIn(key, false, false), KeyIn(key, true, false), KeyIn(shift, true, false), KeyIn(VK_ALT, true, false) };
+            for (int i = 0; i < seq.Length; i++) seq[i].u.ki.wScan = (ushort)N.MapVirtualKey(seq[i].u.ki.wVk, 0);
             N.SendInput((uint)seq.Length, seq, Marshal.SizeOf(typeof(N.INPUT)));
         }
 
@@ -1124,8 +1146,7 @@ namespace Brinback
         static readonly List<Expect> expected = new List<Expect>();
         static readonly Dictionary<long, KeyValuePair<Expect, DateTime>> settling = new Dictionary<long, KeyValuePair<Expect, DateTime>>();
 
-        // After Open: the first new window of that program (for Claude, with that session's title)
-        // goes into the slot, whether or not the group puts its windows back by itself.
+        // After Open: the first new window of that program goes into the slot, whether or not the group puts its windows back by itself.
         public static void Wait(string groupId, int index, string process, string want)
         {
             var before = new HashSet<long>(Desk.List(Desk.Monitors()).Select(w => w.Handle));
@@ -1136,16 +1157,21 @@ namespace Brinback
             }
         }
 
+        // A window already put in its place by Open: auto-restore leaves it there.
+        static readonly HashSet<long> settled = new HashSet<long>();
+        public static void Settled(long handle) { lock (settled) settled.Add(handle); }
+
         // Called with every window list of the auto-restore tick; seen is the windows it is done with.
         public static void Tick(List<Win> open, HashSet<long> seen)
         {
             var now = DateTime.Now;
+            lock (settled) { foreach (var h in settled) seen.Add(h); settled.Clear(); }
             List<Expect> exp;
             lock (expected) { expected.RemoveAll(x => now > x.Until); exp = expected.ToList(); }
             foreach (var w in open)
             {
                 if (exp.Count == 0) break;
-                var x = exp.FirstOrDefault(e => !e.Before.Contains(w.Handle) && string.Equals(e.Process, w.Process, StringComparison.OrdinalIgnoreCase) && (e.Want == null || e.Want == w.Title));
+                var x = exp.FirstOrDefault(e => !w.Main && !e.Before.Contains(w.Handle) && string.Equals(e.Process, w.Process, StringComparison.OrdinalIgnoreCase) && (e.Want == null || e.Want == w.Title));
                 if (x == null) continue;
                 exp.Remove(x); lock (expected) expected.Remove(x);
                 Slot s = null; string name = null;
@@ -1172,6 +1198,111 @@ namespace Brinback
                     var s = g.Slots[kv.Value.Key.Index];
                     if (s.Title != w.Title) { s.Title = w.Title; Store.Save(); }
                 }
+            }
+        }
+    }
+
+    // Opens a Claude session in a window of its own. A link to a session always opens it in Claude's
+    // main window, in place of the session that is there, and Claude has no link that opens one in a
+    // new window. So this does what a person would: open it there, press Claude's own shortcut for
+    // Move to new window (Alt+Shift+O), and put the session that was there back.
+    static class OwnWindow
+    {
+        static readonly object one = new object();
+        // Tests point this at a stand-in program, so no link ever reaches the real Claude app.
+        static readonly string TestApp = Environment.GetEnvironmentVariable("BRINBACK_CLAUDE_LINK");
+
+        static void Link(string url)
+        {
+            if (TestApp != null) Process.Start(TestApp, "\"" + url + "\"");
+            else Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+
+        static List<Win> Windows() { return Desk.List(Desk.Monitors()).Where(w => w.IsClaude).ToList(); }
+        static Win MainOf(List<Win> open) { return open.Where(w => w.Main).OrderBy(w => w.Title == "Claude" ? 1 : 0).FirstOrDefault(); }
+
+        // The window that shows this session on its own, or null.
+        static Win Own(List<Win> open, string key, string title)
+        {
+            string t;
+            if (key == null || !Claude.Titles().TryGetValue(key, out t)) return null;
+            return open.FirstOrDefault(w => !w.Main && (w.Title == t || w.Title == title));
+        }
+
+        static T Until<T>(double seconds, Func<T> look) where T : class
+        {
+            var end = DateTime.Now.AddSeconds(seconds);
+            while (true)
+            {
+                var x = look();
+                if (x != null || DateTime.Now > end) return x;
+                Thread.Sleep(120);
+            }
+        }
+
+        // The session's own window, or null when it only got as far as the main window. note: what
+        // else the person should know, or null.
+        public static Win Open(string key, string url, string title, out string note)
+        {
+            note = null;
+            lock (one)
+            {
+                Topics.Every.Fresh();
+                var info = key == null ? null : Topics.Every.Of(key);
+                string want = info != null && !string.IsNullOrWhiteSpace(info.Title) ? info.Title.Trim() : string.IsNullOrWhiteSpace(title) ? null : title.Trim();
+                var all = Desk.List(Desk.Monitors());
+                var open = all.Where(w => w.IsClaude).ToList();
+                var own = Own(open, key, want);
+                if (own != null) { Desk.Raise(own.Handle); return own; }
+
+                var main = MainOf(open);
+                string was = main == null ? null : main.Title, wasKey = main == null ? null : Topics.Every.KeyOf(main.Title);
+                bool wasMin = main != null && main.Min;
+                var over = main == null || main.Min ? null : all.Where(w => w.Z < main.Z && !w.Min).OrderByDescending(w => w.Z).FirstOrDefault();
+                var before = new HashSet<long>(open.Where(w => !w.Main).Select(w => w.Handle));
+
+                Link(url);
+                // There once the main window carries its name. Claude itself may have to start first.
+                var there = Until(main == null ? 45 : 15, () =>
+                {
+                    var m = MainOf(Windows());
+                    return m != null && !m.Min && m.Title != "Claude" && (want != null ? m.Title == want : m.Title != was) ? m : null;
+                });
+                if (there == null) { Log.Write("open: the session did not show in Claude's main window in time"); return null; }
+                string name = there.Title;
+                Thread.Sleep(600);
+
+                Win fresh = null;
+                var hw = new IntPtr(there.Handle);
+                for (int i = 0; i < 3 && fresh == null; i++)
+                {
+                    var m = MainOf(Windows());
+                    if (i > 0 && (m == null || m.Title != name)) break;            // it has moved on: never press it twice
+                    if (Snapper.Front(hw) && N.GetForegroundWindow() == hw) Snapper.AltShift(0x4F);
+                    fresh = Until(3, () => Windows().FirstOrDefault(w => w.Handle != there.Handle && !before.Contains(w.Handle)));
+                }
+                if (fresh == null) { Log.Write("open: Claude did not move the session to a new window"); return null; }
+                long made = fresh.Handle;
+                fresh = Until(4, () => Windows().FirstOrDefault(w => w.Handle == made && !w.Main && w.Title == name)) ?? fresh;
+
+                // The main window back to its session, its place in the stack, or the taskbar.
+                if (main != null && was != "Claude" && !(wasKey != null && wasKey == key))
+                {
+                    string back = Api.SessionUrl(wasKey, null);
+                    if (back == null || Own(Windows(), wasKey, was) != null)
+                        note = "Claude's main window is on a new session now; what it showed is still in its sidebar.";
+                    else
+                    {
+                        Link(back);
+                        if (Until(8, () => { var m = MainOf(Windows()); return m != null && m.Title == was ? m : null; }) == null)
+                            note = "Claude's main window did not go back to what it showed; it is still in its sidebar.";
+                        Thread.Sleep(250);
+                    }
+                }
+                if (wasMin) N.ShowWindow(hw, 7);                                 // minimized, without the focus
+                else if (over != null) N.SetWindowPos(hw, new IntPtr(over.Handle), 0, 0, 0, 0, N.SWP_NOSIZE | N.SWP_NOMOVE | N.SWP_NOACTIVATE);
+                Desk.Raise(made);
+                return fresh;
             }
         }
     }
@@ -1448,7 +1579,10 @@ namespace Brinback
             foreach (var w in open.Where(w => w.IsClaude))
             {
                 string k;
-                res.Add(new KeyValuePair<Win, string>(w, byTitle.TryGetValue(w.Title ?? "", out k) ? k : null));
+                if (!byTitle.TryGetValue(w.Title ?? "", out k)) k = null;
+                // The app notes down which session each window of its own shows, but not the main one.
+                if (k == null && w.Main) k = Every.KeyOf(w.Title);
+                res.Add(new KeyValuePair<Win, string>(w, k));
             }
             return res;
         }
@@ -1750,7 +1884,7 @@ namespace Brinback
                         int i = low.LastIndexOf(at, StringComparison.Ordinal);
                         hits.Add(new KeyValuePair<double, Dictionary<string, object>>(named * 1000 + phrase * 3 + loose + d.Active / 1e13,
                             new Dictionary<string, object> {
-                                { "h", x.Key.Handle.ToString() }, { "title", x.Key.Title }, { "hits", phrase > 0 ? phrase : loose },
+                                { "h", x.Key.Handle.ToString() }, { "title", x.Key.Shown }, { "hits", phrase > 0 ? phrase : loose },
                                 { "exact", phrase > 0 }, { "named", named > 0 }, { "folder", d.Folder },
                                 { "snippet", i >= 0 ? Snip(d.Raw, i, at.Length) : null } }));
                     }
@@ -1897,7 +2031,9 @@ namespace Brinback
             }
 
             // The Claude app's record of every session it knows, open or not: names, folder, when used.
-            static void Records()
+            static readonly object recGate = new object();
+            static void Records() { lock (recGate) ReadRecords(); }
+            static void ReadRecords()
             {
                 string dir = Claude.DataDir();
                 string sessions = dir == null ? null : Path.Combine(dir, "claude-code-sessions");
@@ -2264,6 +2400,19 @@ namespace Brinback
                     }
                 return res;
             }
+
+            // The session with this name: one not archived first, then the one used last.
+            public static string KeyOf(string title)
+            {
+                title = (title ?? "").Trim();
+                if (title.Length == 0 || title == "Claude") return null;
+                lock (gate)
+                    return byKey.Values.Where(i => string.Equals((i.Title ?? "").Trim(), title, StringComparison.Ordinal))
+                        .OrderBy(i => i.Archived ? 1 : 0).ThenByDescending(i => i.Active).Select(i => i.Key).FirstOrDefault();
+            }
+
+            // Names as they are this moment: a session named a minute ago is found too.
+            public static void Fresh() { try { Records(); } catch (Exception e) { Log.Write("every: " + e.Message); } }
 
             public static Info Of(string key) { Info i; lock (gate) byKey.TryGetValue(key ?? "", out i); return i; }
 
@@ -3409,6 +3558,7 @@ namespace Brinback
     {
         public string SessionId; public string Title; public string Process;
         public int X, Y, W, H; public bool Max; public int Z;
+        public bool Main;               // saved from Claude's main window, not from a session's own
         // To open it again when it is not open: the program, a Store app's id, a browser window's tabs.
         public string Exe; public string App; public string Profile; public List<string> Tabs;
     }
@@ -3514,6 +3664,15 @@ namespace Brinback
             if (TryLoad()) Log.Write("store: groups.json readable again - " + D.Groups.Count + " group(s) loaded");
         }
 
+        // Up to 1.9.5 a slot saved from Claude's main window kept its whole title.
+        public static void Plain(List<Group> groups)
+        {
+            foreach (var s in groups.SelectMany(g => g.Slots))
+                if (s.Title != null && s.Title.Length > Win.MainEnd.Length && s.Title.EndsWith(Win.MainEnd, StringComparison.Ordinal) &&
+                    string.Equals(s.Process, Win.ClaudeProcess, StringComparison.OrdinalIgnoreCase))
+                { s.Title = s.Title.Substring(0, s.Title.Length - Win.MainEnd.Length); s.Main = true; }
+        }
+
         static bool TryLoad()
         {
             lock (Gate)
@@ -3535,6 +3694,7 @@ namespace Brinback
                     if (D.Dismissed == null) D.Dismissed = new List<string>();
                     D.Rules = Topics.Clean(D.Rules);
                     foreach (var g in D.Groups) if (g.Slots == null) g.Slots = new List<Slot>();
+                    Plain(D.Groups);
                     // Kept on their own from layouts Organize made (1.7.2 did not tell them apart): not yours.
                     var junk = new HashSet<Group>(D.Groups.Where(g => !g.Org && Topics.OrganizeMade(g)));
                     if (junk.Count > 0) { D.Groups.RemoveAll(junk.Contains); Log.Write("store: " + junk.Count + " group(s) kept from Organize's own layouts removed"); }
@@ -4054,6 +4214,7 @@ namespace Brinback
             lock (Store.Gate)
             {
                 foreach (var g in p.Groups) if (g.Slots == null) g.Slots = new List<Slot>();
+                Store.Plain(p.Groups);
                 Store.D.Groups = p.Groups;
                 Store.D.Dismissed = p.Dismissed ?? new List<string>();
                 Store.D.Rules = Topics.Clean(p.Rules);
@@ -4243,7 +4404,7 @@ namespace Brinback
 
     // ============================================================ layouts
 
-    class SlotState { public int Index; public Slot Slot; public Win Window; public string Title; public int Mon; }
+    class SlotState { public int Index; public Slot Slot; public Win Window; public Win InMain; public string Title; public int Mon; }
 
     static class Layouts
     {
@@ -4264,6 +4425,9 @@ namespace Brinback
                 if (hit != null) used.Add(hit.Handle);
                 var st = new SlotState();
                 st.Index = i; st.Slot = s; st.Window = hit;
+                // The session is open, but in Claude's main window: that is not this slot's window -
+                // it shows another session with the next click - so it is told, never moved.
+                if (hit == null) st.InMain = open.FirstOrDefault(w => w.IsClaude && w.Main && w.Title != "Claude" && (w.Title == want || w.Title == s.Title));
                 st.Title = hit != null ? hit.Title : want;
                 st.Mon = Desk.MonitorOf(s.X, s.Y, s.W, s.H, mons);
                 res.Add(st);
@@ -4273,9 +4437,9 @@ namespace Brinback
 
         static Win Pick(List<Win> open, HashSet<long> used, string title, Slot s)
         {
-            return open.Where(w => !used.Contains(w.Handle) && w.Title == title &&
+            return open.Where(w => !used.Contains(w.Handle) && w.Title == title && (!w.Main || s.Main) &&
                                    (string.IsNullOrEmpty(s.Process) || string.Equals(w.Process, s.Process, StringComparison.OrdinalIgnoreCase)))
-                       .OrderBy(w => Math.Abs(w.X - s.X) + Math.Abs(w.Y - s.Y))
+                       .OrderBy(w => w.Main == s.Main ? 0 : 1).ThenBy(w => Math.Abs(w.X - s.X) + Math.Abs(w.Y - s.Y))
                        .FirstOrDefault();
         }
 
@@ -4301,7 +4465,7 @@ namespace Brinback
             foreach (var w in wins.OrderBy(w => w.Z))
             {
                 var s = new Slot();
-                s.Title = w.Title; s.Process = w.Process;
+                s.Title = w.Title; s.Process = w.Process; s.Main = w.Main;
                 if (w.IsClaude && bySession.ContainsKey(w.Title)) s.SessionId = bySession[w.Title];
                 try { Reopen.Fill(s, w); } catch (Exception e) { Log.Write("reopen: " + e.Message); }
                 s.X = w.X; s.Y = w.Y; s.W = w.W; s.H = w.H; s.Max = w.Max; s.Z = w.Z;
@@ -4758,7 +4922,7 @@ namespace Brinback
                         string want = s.Title;
                         if (!string.IsNullOrEmpty(s.SessionId) && titles.ContainsKey(s.SessionId)) want = titles[s.SessionId];
                         bool proc = string.IsNullOrEmpty(s.Process) || string.Equals(w.Process, s.Process, StringComparison.OrdinalIgnoreCase);
-                        if (proc && (w.Title == want || w.Title == s.Title)) { hitGroup = g; hitSlot = s; break; }
+                        if (proc && (!w.Main || s.Main) && (w.Title == want || w.Title == s.Title)) { hitGroup = g; hitSlot = s; break; }
                     }
                     if (hitSlot != null) break;
                 }
@@ -5425,7 +5589,7 @@ namespace Brinback
                 { "i", m.Index }, { "name", m.Name }, { "x", m.X }, { "y", m.Y }, { "w", m.W }, { "h", m.H }, { "primary", m.Primary } }).ToList();
 
             res["windows"] = wins.Select(w => (object)new Dictionary<string, object> {
-                { "h", w.Handle.ToString() }, { "title", w.Title }, { "process", w.Process }, { "claude", w.IsClaude },
+                { "h", w.Handle.ToString() }, { "title", w.Shown }, { "process", w.Process }, { "claude", w.IsClaude },
                 { "x", w.X }, { "y", w.Y }, { "w", w.W }, { "h2", w.H },
                 { "vx", w.VX }, { "vy", w.VY }, { "vw", w.VW }, { "vh", w.VH },
                 { "min", w.Min }, { "max", w.Max }, { "z", w.Z }, { "mon", w.Mon }, { "snapped", w.Snapped },
@@ -5448,7 +5612,7 @@ namespace Brinback
                             { "i", s.Index }, { "title", s.Title }, { "savedTitle", s.Slot.Title }, { "sessionId", s.Slot.SessionId },
                             { "process", s.Slot.Process }, { "kind", Reopen.Kind(s.Slot) }, { "tabs", s.Slot.Tabs != null ? s.Slot.Tabs.Count : 0 },
                             { "x", s.Slot.X }, { "y", s.Slot.Y }, { "w", s.Slot.W }, { "h2", s.Slot.H }, { "max", s.Slot.Max }, { "z", s.Slot.Z },
-                            { "mon", s.Mon }, { "open", s.Window != null }, { "h", s.Window != null ? s.Window.Handle.ToString() : null },
+                            { "mon", s.Mon }, { "open", s.Window != null }, { "h", s.Window != null ? s.Window.Handle.ToString() : null }, { "inMain", s.InMain != null },
                             { "layout", inLayout.Contains(s.Index) },
                             { "zone", inLayout.Contains(s.Index) ? "layout" : Snapper.ZoneOf(s.Slot, mons) == Zone.None ? null : Snapper.ZoneOf(s.Slot, mons).ToString() } }).ToList() } });
                 }
@@ -5483,8 +5647,10 @@ namespace Brinback
         }
 
         static string S(Dictionary<string, object> b, string k) { object v; return b.TryGetValue(k, out v) && v != null ? v.ToString() : null; }
+        const string InMainOnly = "It is open in Claude's main window, but Claude did not move it to a window of its own. In that window, Alt+Shift+O does.";
+
         // The Claude app's link for a session: by its key, or a terminal conversation by its id.
-        static string SessionUrl(string key, string cli)
+        internal static string SessionUrl(string key, string cli)
         {
             if (!string.IsNullOrEmpty(key) && Regex.IsMatch(key, "^local_[A-Za-z0-9-]{1,64}$")) return "claude://code/continue?session=" + key;
             if (!string.IsNullOrEmpty(cli) && Regex.IsMatch(cli, "^[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$")) return "claude://resume?session=" + cli;
@@ -5907,10 +6073,13 @@ namespace Brinback
                     // takes in first.
                     string url = SessionUrl(S(b, "key"), S(b, "cli"));
                     if (url == null) return Fail(400, "That session cannot be opened from here.");
-                    try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+                    Win w; string note;
+                    try { w = OwnWindow.Open(S(b, "key"), url, S(b, "title"), out note); }
                     catch (Exception e) { return Fail(500, "The Claude app did not open it: " + e.Message); }
-                    Log.Write("open: a session that was not open, in the Claude app");
-                    return Ok("Opening it in Claude \u2026");
+                    Log.Write("open: a session that was not open, " + (w != null ? "in its own window" : "in Claude's main window"));
+                    if (w == null) return Ok(InMainOnly);
+                    Snapper.Front(new IntPtr(w.Handle));
+                    return Ok("Opened in its own window." + (note != null ? " " + note : ""));
                 }
                 case "openSlot":
                 {
@@ -5933,23 +6102,27 @@ namespace Brinback
                         Log.Write("open: a group member that was not open (" + slot.Process + ")");
                         return Ok(said + " It goes into its place in " + name + ".");
                     }
-                    string sid = slot.SessionId, title = slot.Title;
+                    string sid = string.IsNullOrEmpty(slot.SessionId) ? null : slot.SessionId, title = slot.Title;
                     string url = SessionUrl(sid, null);
                     if (url == null && !string.IsNullOrWhiteSpace(title))
                     {
-                        var openKeys = new HashSet<string>(Topics.OpenSessions(Desk.List(Desk.Monitors())).Where(x => x.Value != null).Select(x => x.Value));
+                        var openKeys = new HashSet<string>(Topics.OpenSessions(Desk.List(Desk.Monitors())).Where(x => x.Value != null && !x.Key.Main).Select(x => x.Value));
                         var hit = Topics.Every.Find(title.Trim().ToLowerInvariant(), openKeys, 25)
                             .FirstOrDefault(h => string.Equals((h.Title ?? "").Trim(), title.Trim(), StringComparison.OrdinalIgnoreCase));
-                        if (hit != null) url = SessionUrl(hit.Key, hit.Cli);
+                        if (hit != null) { url = SessionUrl(hit.Key, hit.Cli); sid = hit.Key; }
                     }
                     if (url == null) return Fail(404, "Brinback does not know which Claude session this was. Open it yourself, or replace it with an open window.");
-                    try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
+                    Win w; string note;
+                    try { w = OwnWindow.Open(sid, url, title, out note); }
                     catch (Exception e) { return Fail(500, "The Claude app did not open it: " + e.Message); }
-                    string want; var titles = Claude.Titles();
-                    want = !string.IsNullOrEmpty(sid) && titles.ContainsKey(sid) ? titles[sid] : title;
-                    Reopen.Wait(gid, i, Win.ClaudeProcess, want);
-                    Log.Write("open: a group member that was not open, in the Claude app");
-                    return Ok("Opening it in Claude \u2026 It goes into its place in " + name + " when it opens.");
+                    Log.Write("open: a group member that was not open, " + (w != null ? "in its own window" : "in Claude's main window"));
+                    if (w == null) return Ok(InMainOnly);
+                    Desk.Place(w.Handle, slot.X, slot.Y, slot.W, slot.H, slot.Max);
+                    // The slot knows its session from now on, whatever it was or will be called.
+                    lock (Store.Gate) { slot.Main = false; slot.Title = w.Title; if (sid != null) slot.SessionId = sid; Store.Save(); }
+                    Reopen.Settled(w.Handle);
+                    foreach (var ui in Desk.FindAllUi()) { Desk.Raise(ui.ToInt64()); Snapper.Front(ui); }
+                    return Ok("Opened in its own window, in its place in " + name + "." + (note != null ? " " + note : ""));
                 }
                 case "organizePlan":
                 {

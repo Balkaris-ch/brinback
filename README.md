@@ -92,7 +92,8 @@ other app's windows too.
 - **Closed sessions too.** Under the open ones, the search lists sessions that are not open -
   every session the Claude app has, and conversations run in a terminal - where it was said, or
   whose name or project has it, with the line where it was said and when the session was last
-  used. A click opens it in the Claude app. For this Brinback keeps one text file of every
+  used. A click opens it in a window of its own; Claude's main window goes back to the session
+  it showed (it shows the other one for a moment on the way). For this Brinback keeps one text file of every
   conversation in its own folder (`text\all.txt`): what was typed and answered, and the short
   parts of Claude's tool calls - commands, web addresses, file names - so a site you only had
   Claude open is found too. No tool output. It is built once in the background (a few minutes
@@ -168,8 +169,8 @@ other app's windows too.
 - **Shows it on your screens.** *Show on screen* draws a group's slots on the real monitors
   with the window names, for six seconds.
 - **Handles what is missing.** A window that is not open is drawn dashed. *Open* opens it
-  again and the window goes into its place: a Claude session in Claude, a Chrome, Edge or Brave
-  window with the tabs it had, any other app by its program (the ChatGPT app opens on the chat it
+  again and the window goes into its place: a Claude session in a window of its own, a Chrome,
+  Edge or Brave window with the tabs it had, any other app by its program (the ChatGPT app opens on the chat it
   showed last). The tabs come from the browser's own session files, which Brinback only reads.
   Or *replace* it: put any other open window in that place; the slot keeps its position and size.
 - **Update positions.** Rearranged a group and like it better? *Update positions*.

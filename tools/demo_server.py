@@ -108,7 +108,7 @@ ARRANGE = {
   "4": [dict(id="grid", name="Grid 2 x 2", boxes=[[0,0,.5,.5],[.5,0,.5,.5],[0,.5,.5,.5],[.5,.5,.5,.5]]), dict(id="columns", name="Four columns", boxes=[[0,0,.25,1],[.25,0,.25,1],[.5,0,.25,1],[.75,0,.25,1]]),
         dict(id="halfThree", name="Half and three stacked", boxes=[[0,0,.5,1],[.5,0,.5,T],[.5,T,.5,T],[.5,TT,.5,T]])],
 }
-STATE = dict(monitors=M, arrange=ARRANGE, windows=W, groups=G, detected=D, detectedAll=D, claudeFound=True, ask=True, undo="Organize sessions", version="1.9.5", platform="windows",
+STATE = dict(monitors=M, arrange=ARRANGE, windows=W, groups=G, detected=D, detectedAll=D, claudeFound=True, ask=True, undo="Organize sessions", version="1.9.6", platform="windows",
              update=dict(version="1.7.3", working=False, error=None) if "--update" in sys.argv else None,   # shows the Update button
             
              settings=dict(autoRestore=True, startWithWindows=True, keepSnaps=False, hotkey="Ctrl+Alt+Shift+C", hotkeyProblem=None))
@@ -180,13 +180,13 @@ class H(http.server.BaseHTTPRequestHandler):
             g = next((g for g in G if g["id"] == body.get("id")), None)
             sl = g["slots"][body.get("index", 0)] if g else None
             if not sl or sl["open"]: return self.send(200, json.dumps(dict(ok=True, message="It is open already.")), "application/json")
-            what = ("Opening the Chrome window with its %d tabs." % sl["tabs"]) if sl["kind"] == "browser" else ("Opening it in Claude." if sl["kind"] == "claude" else "Starting " + sl["title"] + ".")
+            what = ("Opening the Chrome window with its %d tabs." % sl["tabs"]) if sl["kind"] == "browser" else ("Opened in its own window." if sl["kind"] == "claude" else "Starting " + sl["title"] + ".")
             w = dict(h=str(1000 + len(W)), title=sl["title"], process=sl["process"], claude=sl["process"] == "claude", x=sl["x"], y=sl["y"], w=sl["w"], h2=sl["h2"],
                      vx=sl["x"] + 7, vy=sl["y"], vw=sl["w"] - 14, vh=sl["h2"] - 7, min=False, max=False, z=60, mon=sl["mon"], snapped=True, working=False)
             W.append(w); sl.update(open=True, h=w["h"]); g["open"] += 1
             return self.send(200, json.dumps(dict(ok=True, message=what + " It goes into its place in " + g["name"] + ".")), "application/json")
         if op == "openSession":
-            return self.send(200, json.dumps(dict(ok=True, message="Demo: this would open the session in Claude.")), "application/json")
+            return self.send(200, json.dumps(dict(ok=True, message="Demo: this would open the session in its own window.")), "application/json")
         if op == "setRules":
             RULES.clear(); RULES.update(body.get("rules") or {})
             return self.send(200, json.dumps(dict(ok=True)), "application/json")
