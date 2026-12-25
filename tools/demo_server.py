@@ -108,7 +108,7 @@ ARRANGE = {
   "4": [dict(id="grid", name="Grid 2 x 2", boxes=[[0,0,.5,.5],[.5,0,.5,.5],[0,.5,.5,.5],[.5,.5,.5,.5]]), dict(id="columns", name="Four columns", boxes=[[0,0,.25,1],[.25,0,.25,1],[.5,0,.25,1],[.75,0,.25,1]]),
         dict(id="halfThree", name="Half and three stacked", boxes=[[0,0,.5,1],[.5,0,.5,T],[.5,T,.5,T],[.5,TT,.5,T]])],
 }
-STATE = dict(monitors=M, arrange=ARRANGE, windows=W, groups=G, detected=D, detectedAll=D, claudeFound=True, ask=True, undo="Organize sessions", version="1.9.6", platform="windows",
+STATE = dict(monitors=M, arrange=ARRANGE, windows=W, groups=G, detected=D, detectedAll=D, claudeFound=True, ask=True, undo="Organize sessions", version="1.9.7", platform="windows",
              update=dict(version="1.7.3", working=False, error=None) if "--update" in sys.argv else None,   # shows the Update button
             
              settings=dict(autoRestore=True, startWithWindows=True, keepSnaps=False, hotkey="Ctrl+Alt+Shift+C", hotkeyProblem=None))
@@ -150,8 +150,9 @@ class H(http.server.BaseHTTPRequestHandler):
             # Sessions that are not open, made up: Brinback finds them in its text index of every conversation.
             old = [("local_demo1", "Pitch deck, first draft", "pitch", 9 * 864e5, False, "... first outline of the pitch deck: problem, market, team, ask ..."),
                    ("local_demo2", "Investor list", "pitch", 31 * 864e5, True, "... the investor list for the pitch, twelve names, warm intros first ..."),
-                   ("local_demo3", "Landing page copy", "site", 4 * 864e5, False, "... landing page copy, hero line and the pricing section ...")]
-            closed = [dict(key=k, cli=None, title=t, folder=f, active=int(time.time() * 1000 - age), archived=arc, hits=s.lower().count(q.split()[0]), exact=q in s.lower(), named=False, snippet=s, why=None)
+                   ("local_demo3", "Landing page copy", "site", 4 * 864e5, False, "... landing page copy, hero line and the pricing section ..."),
+                   ("gpt_00000000-0000-0000-0000-000000000001", "Pitch deck pictures", "", 2 * 864e5, False, "... four pictures for the pitch deck, same style as the cover ...")]
+            closed = [dict(key=k, cli=None, app="ChatGPT" if k.startswith("gpt_") else None, title=t, folder=f, active=int(time.time() * 1000 - age), archived=arc, hits=s.lower().count(q.split()[0]), exact=q in s.lower(), named=False, snippet=s, why=None)
                       for k, t, f, age, arc, s in old if q and len(q) > 2 and all(x in s.lower() for x in q.split())]
             return self.send(200, json.dumps(dict(results=res, about=about, reading=False, read=12, total=12, closed=closed, closedReading=False, closedRead=40, closedTotal=40)), "application/json")
         if op == "command":   # what Claude would make of a sentence in the box at the top, made up

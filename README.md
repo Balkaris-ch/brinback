@@ -98,6 +98,12 @@ other app's windows too.
   parts of Claude's tool calls - commands, web addresses, file names - so a site you only had
   Claude open is found too. No tool output. It is built once in the background (a few minutes
   the first time), then only what is new is added. Nothing is sent anywhere.
+- **ChatGPT sessions as well.** The search also covers the sessions the ChatGPT app keeps on your
+  computer (in its `.codex` folder, which Brinback only reads), open or closed, marked *ChatGPT*.
+  Its windows are all titled "ChatGPT"; Brinback shows the name of the chat in each instead. A
+  closed session opens in a new ChatGPT window, so no chat you have open is replaced. Copies
+  ChatGPT made of your Claude sessions are left out, unless you went on with one there. Plain
+  chats are kept by OpenAI, not on your computer: those are found by name while a window shows them.
 - **Everything on a subject at once.** *Bring all to front* (or Shift+Enter) puts every result on
   top where it is, the best match on top, each with the green frame. *Side by side* puts up to
   four of them next to each other on the screen most of them are on - a view to work in, not a

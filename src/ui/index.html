@@ -1689,11 +1689,11 @@ function searchRows() {
   if (!query) return [];
   if (claudeOn() && sClaude.results) return sClaude.results.filter(r => winByH(r.h)).map(r => ({ h: r.h, title: r.title, why: "picked by Claude", ai: r.why }));
   const rank = w => { const t = (w.title || "").toLowerCase(); return t === query ? 0 : t.startsWith(query) ? 1 : 2; };
-  const named = winsInScope().filter(w => (w.title || "").toLowerCase().includes(query)).sort((a, b) => rank(a) - rank(b) || a.z - b.z);
+  const named = S.windows.filter(w => (scope === "all" || w.claude || w.chat) && (w.title || "").toLowerCase().includes(query)).sort((a, b) => rank(a) - rank(b) || a.z - b.z);
   const seen = new Set(named.map(w => w.h));
   const topic = (sData && sData.q === query ? sData.results : []).filter(r => !seen.has(r.h) && winByH(r.h));
-  return named.map(w => ({ h: w.h, title: w.title, why: w.min ? "name · minimized" : "name" }))
-    .concat(topic.map(r => ({ h: r.h, title: r.title, snippet: r.snippet,
+  return named.map(w => ({ h: w.h, title: w.title, app: w.chat ? "ChatGPT" : "", why: w.min ? "name · minimized" : "name" }))
+    .concat(topic.map(r => ({ h: r.h, title: r.title, app: r.app, snippet: r.snippet,
       why: (r.named ? (r.folder && r.folder.toLowerCase().includes(query) ? "project " + r.folder : "earlier name") : "") +
            (r.hits ? (r.named ? " · " : "") + (r.exact ? "said " + r.hits + "×" : "all words, " + r.hits + "×") : "") })));
 }
@@ -1745,7 +1745,7 @@ function renderSearch() {
   else if (query.length < 2) foot = esc("Type one more letter to search what sessions are about.");
   else if (reading) foot = esc("Reading what was said in your sessions \u2026 " + sData.read + " of " + sData.total + " - more results as they come in.");
   else if (indexing) foot = esc("Reading all your sessions, closed ones too \u2026 " + sData.closedRead + " of " + sData.closedTotal + " conversations - more results as they come in.");
-  else if (!rows.length && !crow.length) foot = esc("No window is called that, and no Claude session - open or closed - talks about it.") + (S.ask ? " Ask Claude, it goes by meaning." : "");
+  else if (!rows.length && !crow.length) foot = esc("No window is called that, and no Claude or ChatGPT session - open or closed - talks about it.") + (S.ask ? " Ask Claude, it goes by meaning." : "");
   // Everything found at once - and Claude, for what the words alone miss.
   const n = rows.length, many = n > 4 ? "Best 4 side by side" : "Side by side";
   const acts = (n > 1 ? '<button data-sall="front" title="Shift+Enter">Bring all ' + n + ' to front</button>' +
@@ -1758,11 +1758,11 @@ function renderSearch() {
   const closedHTML = !crow.length ? '' : '<div class="sx">Not open &middot; ' + plural(crow.length, "session") + ' &middot; click to open it in its own window</div>' +
     crow.map(r => '<div class="sr cl" data-sopen="' + esc(r.key || "") + '" data-scli="' + esc(r.cli || "") + '" data-stitle="' + esc(r.title || "") + '" title="Opens this session in a window of its own">' +
       '<div class="t"><span>' + hl(r.title, query) + '</span><span class="open">Open</span></div>' +
-      '<div class="sub">' + esc([r.folder, closedWhy(r), r.archived ? "archived" : "", ago(r.active)].filter(Boolean).join(" \u00b7 ")) + '</div>' +
+      '<div class="sub">' + esc([r.app, r.folder, closedWhy(r), r.archived ? "archived" : "", ago(r.active)].filter(Boolean).join(" \u00b7 ")) + '</div>' +
       (r.snippet ? '<div class="snip" title="Where it was said">' + hl(r.snippet, query) + '</div>' : '') + '</div>').join("");
   setHTML(el, (cap || acts ? '<div class="sh cap">' + cap + '</div>' : '') + (acts ? '<div class="sact">' + acts + '</div>' : '') +
     (asking ? '' : rows.map((r, i) => '<div class="sr' + (i === sSel ? " on" : "") + '" data-sh="' + r.h + '"><div class="t"><span>' + hl(r.title, query) + '</span>' +
-      '<span class="meta">' + esc(r.why) + ' &middot; ' + esc(monName((winByH(r.h) || {}).mon)) + '</span></div>' + sub(r.h) +
+      '<span class="meta">' + (r.app ? esc(r.app) + ' &middot; ' : '') + esc(r.why) + ' &middot; ' + esc(monName((winByH(r.h) || {}).mon)) + '</span></div>' + sub(r.h) +
       (r.ai ? '<div class="why">' + esc(r.ai) + '</div>' : '') + about(r.h) +
       (r.snippet ? '<div class="snip" title="Where it was said">' + hl(r.snippet, query) + '</div>' : '') + '</div>').join("")) +
     closedHTML + (foot ? '<div class="' + footCls + '">' + foot + '</div>' : ''));
@@ -1818,7 +1818,7 @@ $("#sres").addEventListener("click", e => {
   const gb = e.target.closest("[data-sgrp]"); if (gb) { groupFromSearch(gb.getAttribute("data-sfor"), gb.getAttribute("data-sgrp")); return; }
   const sb = e.target.closest("[data-ssnap]"); if (sb) { groupFromSearch(sb.getAttribute("data-ssnap")); return; }
   const o = e.target.closest("[data-sopen]");
-  if (o) { toast(OPENING); run("openSession", { key: o.getAttribute("data-sopen"), cli: o.getAttribute("data-scli"), title: o.getAttribute("data-stitle") }).catch(() => {}); return; }
+  if (o) { toast(/^gpt_/.test(o.getAttribute("data-sopen")) ? "Opening it in a new ChatGPT window. Hands off the keyboard until it is there." : OPENING); run("openSession", { key: o.getAttribute("data-sopen"), cli: o.getAttribute("data-scli"), title: o.getAttribute("data-stitle") }).catch(() => {}); return; }
   const r = e.target.closest("[data-sh]"); if (r) frontFromSearch(r.getAttribute("data-sh"));
 });
 $("#search").addEventListener("input", e => {

@@ -52,7 +52,7 @@ namespace Brinback
     // compares it with the tag of the latest release.
     static class AppInfo
     {
-        public const string Version = "1.9.6";
+        public const string Version = "1.9.7";
         public const string Repo = "Balkaris-ch/brinback";
     }
 
@@ -147,6 +147,9 @@ namespace Brinback
         // "<session>". Title is the session's name either way, Main tells them apart, and Shown is
         // the title as it stands on the screen.
         public bool Main;
+        // A ChatGPT window calls itself "ChatGPT" whatever it shows; Chat is the chat in it, where known.
+        public string Chat;
+        public bool IsChatGpt { get { return string.Equals(Process, ChatGpt.ProcessName, StringComparison.OrdinalIgnoreCase); } }
         public const string MainEnd = " \u2014 Claude";
         public string Shown { get { return Main && Title != "Claude" ? Title + MainEnd : Title; } }
         public bool IsClaude { get { return string.Equals(Process, ClaudeProcess, StringComparison.OrdinalIgnoreCase); } }
@@ -1307,6 +1310,344 @@ namespace Brinback
         }
     }
 
+    // ============================================================ ChatGPT desktop
+
+    // Reads another app's database with the SQLite that comes with Windows. Read only, and never
+    // for long at a time, so the app that owns it is not held up.
+    sealed class Sql : IDisposable
+    {
+        const string Lib = "winsqlite3.dll";
+        [DllImport(Lib)] static extern int sqlite3_open_v2(byte[] file, out IntPtr db, int flags, IntPtr vfs);
+        [DllImport(Lib)] static extern int sqlite3_close_v2(IntPtr db);
+        [DllImport(Lib)] static extern int sqlite3_busy_timeout(IntPtr db, int ms);
+        [DllImport(Lib)] static extern IntPtr sqlite3_errmsg(IntPtr db);
+        [DllImport(Lib)] static extern int sqlite3_prepare_v2(IntPtr db, byte[] sql, int n, out IntPtr st, IntPtr tail);
+        [DllImport(Lib)] static extern int sqlite3_step(IntPtr st);
+        [DllImport(Lib)] static extern int sqlite3_finalize(IntPtr st);
+        [DllImport(Lib)] static extern int sqlite3_bind_int64(IntPtr st, int i, long v);
+        [DllImport(Lib)] static extern int sqlite3_bind_text(IntPtr st, int i, byte[] v, int n, IntPtr free);
+        [DllImport(Lib)] static extern long sqlite3_column_int64(IntPtr st, int i);
+        [DllImport(Lib)] static extern IntPtr sqlite3_column_text(IntPtr st, int i);
+        [DllImport(Lib)] static extern int sqlite3_column_bytes(IntPtr st, int i);
+
+        IntPtr db;
+        static byte[] Z(string t) { return Encoding.UTF8.GetBytes(t + "\0"); }
+
+        public Sql(string file)
+        {
+            int rc = sqlite3_open_v2(Z(file), out db, 1, IntPtr.Zero);             // SQLITE_OPEN_READONLY
+            if (rc != 0) { sqlite3_close_v2(db); db = IntPtr.Zero; throw new IOException("the database does not open (" + rc + ")"); }
+            sqlite3_busy_timeout(db, 2000);
+        }
+
+        public class Row
+        {
+            internal IntPtr St;
+            public long Int(int i) { return sqlite3_column_int64(St, i); }
+            public string Text(int i)
+            {
+                IntPtr p = sqlite3_column_text(St, i);
+                if (p == IntPtr.Zero) return null;
+                var b = new byte[sqlite3_column_bytes(St, i)];
+                Marshal.Copy(p, b, 0, b.Length);
+                return Encoding.UTF8.GetString(b);
+            }
+        }
+
+        public void Each(string sql, Action<Row> row, params object[] args)
+        {
+            IntPtr st;
+            if (sqlite3_prepare_v2(db, Z(sql), -1, out st, IntPtr.Zero) != 0) throw new IOException(Problem());
+            try
+            {
+                for (int i = 0; i < args.Length; i++)
+                {
+                    if (args[i] is string) { var b = Encoding.UTF8.GetBytes((string)args[i]); sqlite3_bind_text(st, i + 1, b, b.Length, new IntPtr(-1)); }
+                    else sqlite3_bind_int64(st, i + 1, Convert.ToInt64(args[i]));
+                }
+                var r = new Row { St = st };
+                int rc;
+                while ((rc = sqlite3_step(st)) == 100) row(r);
+                if (rc != 101) throw new IOException(Problem());
+            }
+            finally { sqlite3_finalize(st); }
+        }
+
+        string Problem() { return Marshal.PtrToStringAnsi(sqlite3_errmsg(db)) ?? "unknown"; }
+        public void Dispose() { if (db != IntPtr.Zero) { sqlite3_close_v2(db); db = IntPtr.Zero; } }
+    }
+
+    // The ChatGPT app keeps the sessions it runs on this computer in its .codex folder: their names
+    // in state_N.sqlite, what was said in thread_history_N.sqlite. Plain chats live on OpenAI's
+    // servers, not there: of those Brinback only knows the name, while a window shows one.
+    static class ChatGpt
+    {
+        // Tests name a stand-in program, its folder and what takes its links.
+        public static readonly string ProcessName = Environment.GetEnvironmentVariable("BRINBACK_GPT_PROCESS") ?? "ChatGPT";
+        static readonly string TestApp = Environment.GetEnvironmentVariable("BRINBACK_GPT_LINK");
+        public const string Pre = "gpt_";
+        static readonly Regex KeyRx = new Regex("^gpt_[0-9a-fA-F-]{36}$");
+        public static bool IsKey(string key) { return key != null && KeyRx.IsMatch(key); }
+
+        static string Home()
+        {
+            string t = Environment.GetEnvironmentVariable("BRINBACK_CODEX_HOME") ?? Environment.GetEnvironmentVariable("CODEX_HOME");
+            return !string.IsNullOrEmpty(t) ? t : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".codex");
+        }
+
+        // The app starts a new file, with the next number, when it changes how it stores things.
+        static string Db(string name)
+        {
+            string home = Home();
+            if (!Directory.Exists(home)) return null;
+            return Directory.GetFiles(home, name + "_*.sqlite")
+                .Select(f => new { f, m = Regex.Match(Path.GetFileName(f), @"^" + name + @"_(\d{1,6})\.sqlite$") })
+                .Where(x => x.m.Success).OrderByDescending(x => int.Parse(x.m.Groups[1].Value)).Select(x => x.f).FirstOrDefault();
+        }
+
+        public class Thread1 { public string Key, Title, Said, Folder; public long Active, From; public bool Archived; }
+
+        // ChatGPT takes over Claude's sessions as copies. A copy nobody went on with in ChatGPT is
+        // the Claude session a second time, so it is left out; of one that was, only what came after.
+        static Dictionary<string, long> copies = new Dictionary<string, long>();
+        static DateTime copiesAt;
+        static Dictionary<string, long> Copies()
+        {
+            string f = Path.Combine(Home(), "external_agent_session_imports.json");
+            if (!File.Exists(f)) return copies = new Dictionary<string, long>();
+            var at = File.GetLastWriteTimeUtc(f);
+            if (at == copiesAt) return copies;
+            var map = new Dictionary<string, long>();
+            var o = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.DeserializeObject(File.ReadAllText(f, Encoding.UTF8)) as Dictionary<string, object>;
+            object rs;
+            if (o != null && o.TryGetValue("records", out rs) && rs is System.Collections.IEnumerable)
+                foreach (var r in (System.Collections.IEnumerable)rs)
+                {
+                    var d = r as Dictionary<string, object>; object t;
+                    string id = d == null ? null : Claude.Str(d, "imported_thread_id");
+                    if (id != null && d.TryGetValue("imported_at", out t) && t != null) map[id] = Convert.ToInt64(t);
+                }
+            copies = map; copiesAt = at;
+            return copies;
+        }
+
+        // Every session of the person's own: not the helpers ChatGPT starts, nor runs by scripts.
+        public static List<Thread1> Threads()
+        {
+            var res = new List<Thread1>();
+            string f = Db("state");
+            if (f == null) return res;
+            var from = Copies();
+            using (var db = new Sql(f))
+                db.Each("select id, name, title, updated_at, cwd, archived from threads where source not like '{%' and source <> 'exec'", r =>
+                {
+                    string id = r.Text(0); long used = r.Int(3), at;
+                    bool copy = from.TryGetValue(id, out at);
+                    if (copy && used <= at + 600) return;
+                    string name = r.Text(1), title = r.Text(2) ?? "";
+                    var t = new Thread1 { Key = Pre + id, Active = used * 1000, Archived = r.Int(5) != 0, From = copy ? (at + 600) * 1000 : 0, Said = title, Folder = Folder(r.Text(4)) };
+                    if (string.IsNullOrWhiteSpace(name)) { name = Regex.Replace(title, @"\s+", " ").Trim(); if (name.Length > 60) name = name.Substring(0, 59) + "\u2026"; }
+                    t.Title = name.Trim();
+                    if (IsKey(t.Key)) res.Add(t);
+                });
+            return res;
+        }
+
+        // Its project folder. A session without one gets a dated folder of its own, which says nothing.
+        static string Folder(string cwd)
+        {
+            cwd = (cwd ?? "").Replace(@"\\?\", "").TrimEnd('\\', '/');
+            if (Regex.IsMatch(cwd, @"\\Documents\\Codex\\\d{4}-\d\d-\d\d(\\|$)", RegexOptions.IgnoreCase)) return "";
+            try { return Path.GetFileName(cwd) ?? ""; } catch { return ""; }
+        }
+
+        // What was typed and answered in one session past `after`, plus commands and searches:
+        // kind, text. Returns how far it got; `more` says there is more to read.
+        public static long Said(Thread1 t, long after, Action<string, string> say, out bool more)
+        {
+            more = false;
+            string f = Db("thread_history");
+            if (f == null) return after;
+            long upTo = after; int n = 0;
+            using (var db = new Sql(f))
+                db.Each("select rollout_ordinal, item_type, case item_type when 'agentMessage' then json_extract(item_json, '$.text') " +
+                    "when 'commandExecution' then json_extract(item_json, '$.command') when 'webSearch' then json_extract(item_json, '$.query') " +
+                    "else (select group_concat(json_extract(p.value, '$.text'), char(10)) from json_each(item_json, '$.content') p where json_extract(p.value, '$.type') = 'text') end " +
+                    "from thread_items where thread_id = ?1 and rollout_ordinal >= ?2 and created_at_ms >= ?3 " +
+                    "and item_type in ('userMessage', 'agentMessage', 'commandExecution', 'webSearch') order by rollout_ordinal limit 1000", r =>
+                {
+                    n++; upTo = r.Int(0) + 1;
+                    string x = r.Text(2);
+                    if (!string.IsNullOrWhiteSpace(x)) say(r.Text(1), x);
+                }, t.Key.Substring(Pre.Length), after, t.From);
+            more = n == 1000;
+            return upTo;
+        }
+
+        // ---------------------------------------------------------------- its windows
+
+        // Every ChatGPT window is titled "ChatGPT"; the page inside carries the chat's name, and
+        // Windows' accessibility interface reads it without touching the window.
+        static readonly Dictionary<long, string> chats = new Dictionary<long, string>();
+        static readonly object gate = new object(), looking = new object();
+        static DateTime lookedAt = DateTime.MinValue;
+        static int busy;
+        static IUIAutomation ua;
+        static IUIAutomation Ua
+        {
+            get
+            {
+                if (ua == null) ua = (IUIAutomation)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("ff48dba4-60ef-4201-aa87-54103eef594e")));
+                return ua;
+            }
+        }
+
+        static IUIAutomationElement First(IUIAutomationElement e, int prop, object value)
+        {
+            return e == null ? null : e.FindFirst((TreeScope)4, Ua.CreatePropertyCondition(prop, value));      // descendants
+        }
+
+        static string Read(long h)
+        {
+            try
+            {
+                var d = First(Ua.ElementFromHandle(new IntPtr(h)), 30003, 50030);                              // control type: document
+                return d == null ? null : (d.CurrentName ?? "").Trim();
+            }
+            catch (COMException) { return null; }
+        }
+
+        static void Look(List<long> hs)
+        {
+            lock (looking)
+            {
+                foreach (var h in hs)
+                {
+                    string name = Read(h);
+                    lock (gate) { if (name != null) chats[h] = name == "ChatGPT" ? "" : name; }
+                }
+                lock (gate) foreach (var h in chats.Keys.Where(k => !hs.Contains(k)).ToList()) chats.Remove(h);
+                lookedAt = DateTime.Now;
+            }
+        }
+
+        // Puts the chat's name on each ChatGPT window: what is known already, looking again behind
+        // it - or, with wait, after having looked just now (never longer than that many ms).
+        public static void Name(List<Win> wins, int wait)
+        {
+            var mine = wins.Where(w => w.IsChatGpt).ToList();
+            if (mine.Count == 0) return;
+            if (wait > 0 || (DateTime.Now - lookedAt).TotalSeconds > 4)
+            {
+                var done = new ManualResetEvent(false);
+                if (Interlocked.CompareExchange(ref busy, 1, 0) == 0)
+                {
+                    var hs = mine.Select(w => w.Handle).ToList();
+                    ThreadPool.QueueUserWorkItem(o =>
+                    {
+                        try { Look(hs); } catch (Exception e) { lookedAt = DateTime.Now; Log.Write("chatgpt: its windows could not be read - " + e.Message); }
+                        finally { Interlocked.Exchange(ref busy, 0); done.Set(); }
+                    });
+                }
+                if (wait > 0) done.WaitOne(wait);
+            }
+            lock (gate) foreach (var w in mine) { string c; if (chats.TryGetValue(w.Handle, out c) && c.Length > 0) w.Chat = c; }
+        }
+
+        // ---------------------------------------------------------------- open one
+
+        static readonly object one = new object();
+
+        static List<Win> Windows(bool named)
+        {
+            var l = Desk.List(Desk.Monitors()).Where(w => w.IsChatGpt).ToList();
+            if (named) Name(l, 2500);
+            return l;
+        }
+
+        static T Until<T>(double seconds, Func<T> look) where T : class
+        {
+            var end = DateTime.Now.AddSeconds(seconds);
+            while (true)
+            {
+                var x = look();
+                if (x != null || DateTime.Now > end) return x;
+                Thread.Sleep(200);
+            }
+        }
+
+        // ChatGPT's own File menu, New Window - through accessibility, so no key or mouse is used.
+        static Win NewWindow(List<Win> open)
+        {
+            var before = new HashSet<long>(open.Select(w => w.Handle));
+            foreach (var w in open.OrderBy(w => w.Min ? 1 : 0).ThenBy(w => w.Z))
+            {
+                try
+                {
+                    var root = Ua.ElementFromHandle(new IntPtr(w.Handle));
+                    var file = First(root, 30011, "application-menu-trigger-file-menu");                      // automation id
+                    if (file == null) continue;
+                    var menu = file.GetCurrentPattern(10005) as IUIAutomationExpandCollapsePattern;
+                    if (menu == null) continue;
+                    menu.Expand();
+                    var item = Until(2, () => NewWindowItem(root));
+                    var go = item == null ? null : item.GetCurrentPattern(10000) as IUIAutomationInvokePattern;
+                    if (go == null) { try { menu.Collapse(); } catch (COMException) { } continue; }
+                    go.Invoke();
+                    var fresh = Until(8, () => Windows(false).FirstOrDefault(x => !before.Contains(x.Handle)));
+                    if (fresh != null) return fresh;
+                    break;
+                }
+                catch (COMException) { }
+            }
+            return null;
+        }
+
+        static IUIAutomationElement NewWindowItem(IUIAutomationElement root) { return First(root, 30005, "New Window"); }
+
+        static void Link(string url)
+        {
+            if (TestApp != null) Process.Start(TestApp, "\"" + url + "\"");
+            else Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+
+        // The session in a window of its own, or null with the reason in `why`. A link loads a
+        // session into the ChatGPT window used last, in place of the chat there - so a new window
+        // is made first, and the link goes into that one.
+        public static Win Open(string key, out string why)
+        {
+            why = null;
+            lock (one)
+            {
+                Topics.Every.Fresh();
+                var info = Topics.Every.Of(key);
+                if (info == null) { why = "ChatGPT does not have that session any more."; return null; }
+                var open = Windows(true);
+                var there = open.FirstOrDefault(w => w.Chat == info.Title);
+                if (there != null) { Desk.Raise(there.Handle); return there; }
+                string url = "codex://threads/" + key.Substring(Pre.Length);
+                if (open.Count == 0)
+                {
+                    Link(url);                                                       // starts ChatGPT, with one window
+                    var first = Until(45, () => Windows(true).FirstOrDefault(w => w.Chat == info.Title));
+                    if (first == null) why = "ChatGPT was started, but did not show that session in time. It is in its sidebar.";
+                    return first;
+                }
+                var fresh = NewWindow(open);
+                if (fresh == null) { why = "ChatGPT did not open a new window, so nothing was opened - it would have taken the place of a chat you have open."; return null; }
+                var hw = new IntPtr(fresh.Handle);
+                Until(6, () => Read(fresh.Handle) != null ? "" : null);              // its page is up
+                Snapper.Front(hw);
+                Thread.Sleep(700);
+                if (N.GetForegroundWindow() != hw) { why = "ChatGPT opened a new window, but it did not come to the front, so the session was not loaded into it. It is in the sidebar there."; return null; }
+                Link(url);
+                var got = Until(15, () => Windows(true).FirstOrDefault(w => w.Chat == info.Title));
+                if (got == null) why = "ChatGPT opened a new window, but did not show the session in it in time. It is in the sidebar there.";
+                return got;
+            }
+        }
+    }
+
     // ============================================================ Claude desktop
 
     // The Claude desktop app writes every session pop-out window to session-popouts.json with its
@@ -1474,6 +1815,7 @@ namespace Brinback
                 if (x.Value == null) continue;
                 lock (gate) { Doc d; if (docs.TryGetValue(x.Value, out d) && d.Active > 0) res[x.Key.Handle] = d.Active; }
             }
+            foreach (var w in open.Where(w => w.Chat != null)) { var i = Every.ThreadOf(w.Chat); if (i != null) res[w.Handle] = i.Active; }
             return res;
         }
 
@@ -1568,6 +1910,19 @@ namespace Brinback
             }
             catch { }
             return false;
+        }
+
+        // ChatGPT sessions a window shows, by key. wait: see ChatGpt.Name.
+        public static Dictionary<string, Win> OpenThreads(List<Win> open, int wait)
+        {
+            ChatGpt.Name(open, wait);
+            var res = new Dictionary<string, Win>();
+            foreach (var w in open.Where(w => w.Chat != null).OrderBy(w => w.Z))
+            {
+                var i = Every.ThreadOf(w.Chat);
+                if (i != null && !res.ContainsKey(i.Key)) res[i.Key] = w;
+            }
+            return res;
         }
 
         // Open Claude windows, each with the session it shows (by its title), or null.
@@ -1847,7 +2202,10 @@ namespace Brinback
         {
             q = Regex.Replace((q ?? "").Trim().ToLowerInvariant(), @"\s+", " ");
             var res = new List<object>();
-            var open = OpenSessions(Desk.List(Desk.Monitors()));
+            var hits = new List<KeyValuePair<double, Dictionary<string, object>>>();
+            var wins = Desk.List(Desk.Monitors());
+            var gpt = OpenThreads(wins, 1500);
+            var open = OpenSessions(wins);
             // What each open session did last, so every result can say it - not only the topic matches.
             var about = new Dictionary<string, object>();
             foreach (var x in open)
@@ -1866,7 +2224,6 @@ namespace Brinback
             {
                 Poke();
                 var words = q.Split(' ').Distinct().ToList();
-                var hits = new List<KeyValuePair<double, Dictionary<string, object>>>();
                 foreach (var x in open)
                 {
                     if (x.Value == null) continue;
@@ -1889,15 +2246,23 @@ namespace Brinback
                                 { "snippet", i >= 0 ? Snip(d.Raw, i, at.Length) : null } }));
                     }
                 }
-                res = hits.OrderByDescending(h => h.Key).Select(h => (object)h.Value).ToList();
             }
             // Sessions that are not open: from the text index of every conversation.
             var closed = new List<object>();
             if (q.Length >= 3)
             {
                 var openKeys = new HashSet<string>(open.Where(x => x.Value != null).Select(x => x.Value));
-                foreach (var h in Every.Find(q, openKeys, 25)) closed.Add(Closed(h, null));
+                foreach (var h in Every.Find(q, openKeys, 25, gpt.Keys))
+                {
+                    Win w;
+                    if (h.Key == null || !gpt.TryGetValue(h.Key, out w)) { closed.Add(Closed(h, null)); continue; }
+                    // A ChatGPT session one of its windows shows: that window.
+                    hits.Add(new KeyValuePair<double, Dictionary<string, object>>(h.Score, new Dictionary<string, object> {
+                        { "h", w.Handle.ToString() }, { "title", w.Chat }, { "hits", h.Hits }, { "exact", h.Exact }, { "named", h.Named },
+                        { "folder", h.Folder }, { "snippet", h.Snippet }, { "app", h.App } }));
+                }
             }
+            res = hits.OrderByDescending(h => h.Key).Select(h => (object)h.Value).ToList();
             return new Dictionary<string, object> { { "results", res }, { "about", about }, { "reading", !firstPass }, { "read", Math.Max(0, total - pending) }, { "total", total },
                 { "closed", closed }, { "closedReading", !Every.Ready }, { "closedRead", Every.Read }, { "closedTotal", Every.Total } };
         }
@@ -1907,7 +2272,7 @@ namespace Brinback
         {
             string title = !string.IsNullOrWhiteSpace(h.Title) ? h.Title : h.First != null ? Ask1(h.First, 70) : "A session without a name";
             return new Dictionary<string, object> {
-                { "key", h.Key }, { "cli", h.Cli }, { "title", title }, { "folder", h.Folder }, { "active", h.Active }, { "archived", h.Archived },
+                { "key", h.Key }, { "cli", h.App == null ? h.Cli : null }, { "app", h.App }, { "title", title }, { "folder", h.Folder }, { "active", h.Active }, { "archived", h.Archived },
                 { "hits", h.Hits }, { "exact", h.Exact }, { "named", h.Named }, { "snippet", h.Snippet }, { "why", why } };
         }
 
@@ -1922,7 +2287,7 @@ namespace Brinback
         // all.txt is chunks, each "\x01<conversation id>\n" and then its text.
         public static class Every
         {
-            public class Info { public string Key, Title, Names = "", Folder = ""; public long Active; public bool Archived; }
+            public class Info { public string Key, Title, Names = "", Folder = "", App; public long Active; public bool Archived; }
             class FileState { public long Done; public string First; }
 
             static readonly object gate = new object();
@@ -2032,7 +2397,74 @@ namespace Brinback
 
             // The Claude app's record of every session it knows, open or not: names, folder, when used.
             static readonly object recGate = new object();
-            static void Records() { lock (recGate) ReadRecords(); }
+            static List<ChatGpt.Thread1> threads = new List<ChatGpt.Thread1>();
+            static string gptProblem;
+            static void Records() { lock (recGate) { ReadThreads(); ReadRecords(); } }
+
+            // The same for the ChatGPT app's sessions, keyed gpt_<id> - here and in the text index.
+            static void ReadThreads()
+            {
+                try { threads = ChatGpt.Threads(); gptProblem = null; }
+                catch (Exception e)
+                {
+                    if (gptProblem != e.Message) Log.Write("every: ChatGPT's sessions could not be read - " + e.Message);
+                    gptProblem = e.Message; return;
+                }
+                lock (gate)
+                {
+                    var now = new HashSet<string>(threads.Select(t => t.Key));
+                    foreach (var k in byKey.Keys.Where(k => ChatGpt.IsKey(k) && !now.Contains(k)).ToList()) byKey.Remove(k);
+                    foreach (var t in threads)
+                    {
+                        byKey[t.Key] = new Info { Key = t.Key, App = "ChatGPT", Title = t.Title, Folder = t.Folder, Active = t.Active, Archived = t.Archived,
+                            Names = (t.Title + "\n" + (t.Said.Length > 300 ? t.Said.Substring(0, 300) : t.Said)).ToLowerInvariant() };
+                        keyOfCli[t.Key] = t.Key;
+                    }
+                }
+            }
+
+            static void IndexThreads()
+            {
+                int read = 0; var sw = Stopwatch.StartNew();
+                foreach (var t in threads.OrderByDescending(x => x.Active).ToList())
+                {
+                    FileState s;
+                    lock (gate) { if (!files.TryGetValue(t.Key, out s)) { s = new FileState(); files[t.Key] = s; } }
+                    try
+                    {
+                        bool more = true, any = false;
+                        while (more)
+                        {
+                            var text = new StringBuilder(); string first = s.First;
+                            long upTo = ChatGpt.Said(t, s.Done, (kind, said) =>
+                            {
+                                if (kind == "userMessage" || kind == "agentMessage")
+                                {
+                                    string a = Add(said, text);
+                                    if (first == null && kind == "userMessage" && a != null && a.Length >= 8) first = Ask1(a, 400);
+                                    return;
+                                }
+                                said = Regex.Replace(said, @"\s+", " ").Trim();
+                                text.Append("> ").Append(said.Length > 400 ? said.Substring(0, 400) : said).Append('\n');
+                            }, out more);
+                            if (upTo == s.Done) break;
+                            Append(t.Key, text); any = true;
+                            lock (gate) { s.Done = upTo; s.First = first; }
+                        }
+                        if (any) read++;
+                    }
+                    catch (Exception e) { Log.Write("every: a ChatGPT session is unreadable - " + e.Message); break; }
+                }
+                if (read > 0) Save();
+                if (!firstDone) Log.Write("every: " + threads.Count + " ChatGPT session(s), " + read + " read in " + sw.ElapsedMilliseconds + " ms");
+            }
+
+            // The ChatGPT session with this name, the one used last if there are several.
+            public static Info ThreadOf(string title)
+            {
+                if (string.IsNullOrEmpty(title)) return null;
+                lock (gate) return byKey.Values.Where(i => i.App != null && i.Title == title).OrderByDescending(i => i.Active).FirstOrDefault();
+            }
             static void ReadRecords()
             {
                 string dir = Claude.DataDir();
@@ -2082,6 +2514,7 @@ namespace Brinback
                 var sw = Stopwatch.StartNew();
                 Load();
                 Records();
+                IndexThreads();
                 string root = Projects();
                 if (!Directory.Exists(root)) { firstDone = true; return; }
                 var all = new List<FileInfo>();
@@ -2214,7 +2647,7 @@ namespace Brinback
 
             public class Hit
             {
-                public string Key, Cli, Title, Folder, First, Snippet; public long Active; public bool Archived, Named, Exact;
+                public string App; public string Key, Cli, Title, Folder, First, Snippet; public long Active; public bool Archived, Named, Exact;
                 public int Hits; public Dictionary<string, int> Words = new Dictionary<string, int>();
                 internal long LastAt; internal double Score;
             }
@@ -2300,7 +2733,8 @@ namespace Brinback
 
             // Sessions that say q, or whose names or project folder have it - open or not, minus the
             // ones in skip (by session key). More than one word: all of them, anywhere in the session.
-            public static List<Hit> Find(string q, HashSet<string> skip, int max)
+            // The ones in keep are never cut off at max: they are open.
+            public static List<Hit> Find(string q, HashSet<string> skip, int max, ICollection<string> keep = null)
             {
                 Poke();
                 q = Regex.Replace((q ?? "").Trim().ToLowerInvariant(), @"\s+", " ");
@@ -2316,11 +2750,12 @@ namespace Brinback
                     lock (gate) { if (keyOfCli.TryGetValue(cli, out key)) byKey.TryGetValue(key, out info); }
                     string id = key ?? cli;
                     if (key != null && skip != null && skip.Contains(key)) return null;
+                    if (info == null && ChatGpt.IsKey(cli)) return null;                 // deleted in ChatGPT
                     Hit h;
                     if (!byWho.TryGetValue(id, out h))
                     {
                         byWho[id] = h = new Hit { Key = key, Cli = cli };
-                        if (info != null) { h.Title = info.Title; h.Folder = info.Folder; h.Active = info.Active; h.Archived = info.Archived; }
+                        if (info != null) { h.App = info.App; h.Title = info.Title; h.Folder = info.Folder; h.Active = info.Active; h.Archived = info.Archived; }
                         else { string f; lock (gate) folderOfCli.TryGetValue(cli, out f); h.Folder = f; }
                         FileState fs; lock (gate) files.TryGetValue(cli, out fs); if (fs != null) h.First = fs.First;
                     }
@@ -2370,7 +2805,7 @@ namespace Brinback
                     if (!named) continue;
                     Hit h;
                     if (!byWho.TryGetValue(info.Key, out h))
-                        byWho[info.Key] = h = new Hit { Key = info.Key, Title = info.Title, Folder = info.Folder, Active = info.Active, Archived = info.Archived };
+                        byWho[info.Key] = h = new Hit { Key = info.Key, App = info.App, Title = info.Title, Folder = info.Folder, Active = info.Active, Archived = info.Archived };
                     h.Named = true;
                 }
                 foreach (var h in byWho.Values)
@@ -2379,7 +2814,8 @@ namespace Brinback
                     h.Score = (h.Named ? 1000 : 0) + (h.Exact ? h.Hits * 3 : h.Hits) + h.Active / 1e13;
                     res.Add(h);
                 }
-                res = res.OrderByDescending(h => h.Score).Take(max).ToList();
+                res = res.OrderByDescending(h => h.Score).ToList();
+                res = res.Where((h, i) => i < max || (keep != null && h.Key != null && keep.Contains(h.Key))).ToList();
                 foreach (var h in res) if (h.LastAt > 0) h.Snippet = SnipAt(h.LastAt, h.Exact ? Encoding.UTF8.GetByteCount(q) : 8);
                 return res;
             }
@@ -2407,7 +2843,7 @@ namespace Brinback
                 title = (title ?? "").Trim();
                 if (title.Length == 0 || title == "Claude") return null;
                 lock (gate)
-                    return byKey.Values.Where(i => string.Equals((i.Title ?? "").Trim(), title, StringComparison.Ordinal))
+                    return byKey.Values.Where(i => i.App == null && string.Equals((i.Title ?? "").Trim(), title, StringComparison.Ordinal))
                         .OrderBy(i => i.Archived ? 1 : 0).ThenByDescending(i => i.Active).Select(i => i.Key).FirstOrDefault();
             }
 
@@ -2425,7 +2861,7 @@ namespace Brinback
                     Info info; FileState fs;
                     if (byKey.TryGetValue(id, out info))
                     {
-                        h.Key = id; h.Title = info.Title; h.Folder = info.Folder; h.Active = info.Active; h.Archived = info.Archived;
+                        h.Key = id; h.App = info.App; h.Title = info.Title; h.Folder = info.Folder; h.Active = info.Active; h.Archived = info.Archived;
                         foreach (var kv in keyOfCli)
                             if (kv.Value == id) { if (h.Cli == null) h.Cli = kv.Key; if (h.First == null && files.TryGetValue(kv.Key, out fs)) h.First = fs.First; }
                     }
@@ -3150,6 +3586,13 @@ namespace Brinback
             var o = JsonIn(text, js);
             if (o == null) { res["problem"] = "Claude's answer could not be read. Try again, or say it another way."; Log.Write("find: Claude's answer was not JSON"); return res; }
             var picked = new List<object>(); var pickedClosed = new List<object>(); var seen = new HashSet<string>();
+            var gpt = OpenThreads(Desk.List(mons), 1500);
+            Action<Every.Hit, string> rest = (h, why) =>
+            {
+                Win w;
+                if (h.Key != null && gpt.TryGetValue(h.Key, out w)) picked.Add(new Dictionary<string, object> { { "h", w.Handle.ToString() }, { "title", w.Chat }, { "why", why } });
+                else pickedClosed.Add(Closed(h, why));
+            };
             object sv;
             if (o.TryGetValue("sessions", out sv) && sv is System.Collections.IEnumerable && !(sv is string))
                 foreach (var x in (System.Collections.IEnumerable)sv)
@@ -3163,7 +3606,7 @@ namespace Brinback
                     if (string.IsNullOrWhiteSpace(why)) why = null; else why = why.Trim();
                     Item it; Every.Hit h;
                     if (byId.TryGetValue(id, out it)) picked.Add(new Dictionary<string, object> { { "h", it.W.Handle.ToString() }, { "title", it.W.Title }, { "why", why } });
-                    else if (closedById.TryGetValue(id, out h)) pickedClosed.Add(Closed(h, why));
+                    else if (closedById.TryGetValue(id, out h)) rest(h, why);
                 }
             // Said a rare word of the subject - in at most six sessions - and left out: listed anyway.
             int added = 0;
@@ -3181,7 +3624,7 @@ namespace Brinback
                     Dictionary<string, int> m; int c;
                     if (seen.Contains(kv.Key) || !mentionsOf.TryGetValue(kv.Key, out m) || !m.TryGetValue(w, out c)) continue;
                     seen.Add(kv.Key); added++;
-                    pickedClosed.Add(Closed(kv.Value, "says \u201c" + w + "\u201d " + c + "\u00d7"));
+                    rest(kv.Value, "says \u201c" + w + "\u201d " + c + "\u00d7");
                 }
             }
             res["about"] = string.IsNullOrWhiteSpace(Claude.Str(o, "about")) ? say : Claude.Str(o, "about").Trim();
@@ -5579,6 +6022,7 @@ namespace Brinback
         {
             var mons = Desk.Monitors();
             var wins = Desk.List(mons);
+            ChatGpt.Name(wins, 0);
             var titles = Claude.Titles();
             var active = Topics.Active(wins);
             HashSet<long> working;
@@ -5589,7 +6033,7 @@ namespace Brinback
                 { "i", m.Index }, { "name", m.Name }, { "x", m.X }, { "y", m.Y }, { "w", m.W }, { "h", m.H }, { "primary", m.Primary } }).ToList();
 
             res["windows"] = wins.Select(w => (object)new Dictionary<string, object> {
-                { "h", w.Handle.ToString() }, { "title", w.Shown }, { "process", w.Process }, { "claude", w.IsClaude },
+                { "h", w.Handle.ToString() }, { "title", w.Chat ?? w.Shown }, { "process", w.Process }, { "claude", w.IsClaude }, { "chat", w.Chat != null },
                 { "x", w.X }, { "y", w.Y }, { "w", w.W }, { "h2", w.H },
                 { "vx", w.VX }, { "vy", w.VY }, { "vw", w.VW }, { "vh", w.VH },
                 { "min", w.Min }, { "max", w.Max }, { "z", w.Z }, { "mon", w.Mon }, { "snapped", w.Snapped },
@@ -5609,7 +6053,7 @@ namespace Brinback
                         { "id", g.Id }, { "name", g.Name }, { "auto", g.Auto }, { "saved", g.Saved }, { "snap", g.Snap },
                         { "open", states.Count(s => s.Window != null) },
                         { "slots", states.Select(s => (object)new Dictionary<string, object> {
-                            { "i", s.Index }, { "title", s.Title }, { "savedTitle", s.Slot.Title }, { "sessionId", s.Slot.SessionId },
+                            { "i", s.Index }, { "title", s.Window != null && s.Window.Chat != null ? s.Window.Chat : s.Title }, { "savedTitle", s.Slot.Title }, { "sessionId", s.Slot.SessionId },
                             { "process", s.Slot.Process }, { "kind", Reopen.Kind(s.Slot) }, { "tabs", s.Slot.Tabs != null ? s.Slot.Tabs.Count : 0 },
                             { "x", s.Slot.X }, { "y", s.Slot.Y }, { "w", s.Slot.W }, { "h2", s.Slot.H }, { "max", s.Slot.Max }, { "z", s.Slot.Z },
                             { "mon", s.Mon }, { "open", s.Window != null }, { "h", s.Window != null ? s.Window.Handle.ToString() : null }, { "inMain", s.InMain != null },
@@ -6071,6 +6515,16 @@ namespace Brinback
                     // A session that is not open, from the search: the Claude app opens it. One it
                     // knows by its key; a conversation it has no record of (run in a terminal) it
                     // takes in first.
+                    if (ChatGpt.IsKey(S(b, "key")))
+                    {
+                        string why; Win gw;
+                        try { gw = ChatGpt.Open(S(b, "key"), out why); }
+                        catch (Exception e) { return Fail(500, "ChatGPT did not open it: " + e.Message); }
+                        Log.Write("open: a ChatGPT session, " + (gw != null ? "in a window" : "not shown"));
+                        if (gw == null) return Fail(409, why);
+                        Snapper.Front(new IntPtr(gw.Handle));
+                        return Ok("Open in a ChatGPT window.");
+                    }
                     string url = SessionUrl(S(b, "key"), S(b, "cli"));
                     if (url == null) return Fail(400, "That session cannot be opened from here.");
                     Win w; string note;
@@ -6108,7 +6562,7 @@ namespace Brinback
                     {
                         var openKeys = new HashSet<string>(Topics.OpenSessions(Desk.List(Desk.Monitors())).Where(x => x.Value != null && !x.Key.Main).Select(x => x.Value));
                         var hit = Topics.Every.Find(title.Trim().ToLowerInvariant(), openKeys, 25)
-                            .FirstOrDefault(h => string.Equals((h.Title ?? "").Trim(), title.Trim(), StringComparison.OrdinalIgnoreCase));
+                            .FirstOrDefault(h => h.App == null && string.Equals((h.Title ?? "").Trim(), title.Trim(), StringComparison.OrdinalIgnoreCase));
                         if (hit != null) { url = SessionUrl(hit.Key, hit.Cli); sid = hit.Key; }
                     }
                     if (url == null) return Fail(404, "Brinback does not know which Claude session this was. Open it yourself, or replace it with an open window.");
