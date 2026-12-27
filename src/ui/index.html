@@ -99,7 +99,9 @@
   .glyph.tiled i { background: var(--mute); }
 
   .deploybar { padding: 16px 22px 18px; border-top: 1px solid var(--line); display: flex; gap: 10px; }
-  .deploybar .wide { flex: 1; width: auto; }
+  .deploybar .wide { flex: 1; width: auto; min-width: 0; white-space: nowrap; }
+  .deploybar .btn { padding: 0 12px; }
+  .btn[hidden] { display: none; }
   .secr { display: flex; align-items: center; gap: 14px; }
   .selall { background: none; border: 0; padding: 0; cursor: pointer; color: var(--mute); }
   .selall:hover { color: var(--paper); }
@@ -293,6 +295,7 @@
   .arr .shape text.f, .arr .shape:hover text { fill: #0e0e10; }
   .arr .shape span { font-size: 11.5px; text-align: center; line-height: 1.25; }
   .wrow { display: grid; grid-template-columns: 16px 1fr 130px 200px 30px; gap: 14px; align-items: center; padding: 8px 0; border-bottom: 1px solid var(--line); cursor: pointer; }
+  .wl .wrow .btn { justify-self: end; }
   .wrow:hover { background: var(--ink-2); }
   .wrow .name { font-size: 13px; font-weight: 400; }
   .wrow .name i { font: 500 9.5px/1 var(--mono); letter-spacing: .12em; text-transform: uppercase; color: var(--mute-2); font-style: normal; margin-left: 6px; }
@@ -347,6 +350,35 @@
   .pop .pi { padding: 10px 16px; border-top: 1px solid var(--line); cursor: pointer; display: flex; justify-content: space-between; gap: 12px; font-size: 13px; }
   .pop .pi:hover { background: var(--ink-3); }
   .pop .pi .meta { white-space: nowrap; }
+  /* right-click menu: a list, its sublists open to the side */
+  .menu { position: fixed; z-index: 28; min-width: 210px; max-width: 320px; max-height: calc(100vh - 16px); overflow-y: auto; background: var(--ink-2); border: 1px solid var(--line-3); box-shadow: 0 24px 60px rgba(0,0,0,.6); padding: 6px 0; outline: none; }
+  .menu .mcap { padding: 6px 14px 8px; font: 500 10px/1.3 var(--mono); letter-spacing: .1em; text-transform: uppercase; color: var(--mute-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .menu .mi { display: flex; align-items: center; gap: 14px; padding: 7px 14px; font-size: 13px; cursor: pointer; }
+  .menu .mi .ml { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .menu .mi .mk { font: 500 9.5px/1 var(--mono); letter-spacing: .08em; text-transform: uppercase; color: var(--mute-2); white-space: nowrap; }
+  .menu .mi.at { background: var(--ink-4); }
+  .menu .mi.off { color: var(--mute-3); cursor: default; }
+  .menu .mi.danger.at { color: #ff6b5b; }
+  .menu .msep { height: 1px; margin: 6px 0; background: var(--line-2); }
+  /* favourites */
+  .fav { width: 22px; height: 22px; padding: 0; border: 0; background: none; color: var(--mute-3); cursor: pointer; display: grid; place-items: center; }
+  .fav svg { fill: none; stroke: currentColor; }
+  .fav.on { color: var(--signal); } .fav.on svg, .favi svg, .btn .fst.on { fill: currentColor; }
+  .row .fav:not(.on) { opacity: 0; } .row:hover .fav:not(.on), .fav:focus-visible { opacity: 1; }
+  .fav:hover { color: var(--paper); }
+  .rr { display: flex; align-items: center; gap: 6px; }
+  .favi { line-height: 0; color: var(--signal); } .chip.on .favi { color: var(--ink); } .favi svg { width: 9px; height: 9px; }
+  .btn .fst { fill: none; stroke: currentColor; } .btn .fst.on { color: var(--signal); }
+  .tip2 { display: flex; align-items: center; gap: 12px; margin-top: 12px; padding: 8px 12px; border: 1px solid var(--line-2); background: var(--ink-2); font-size: 13px; color: var(--mute); }
+  .tip2 b { color: var(--paper); font-weight: 500; } .tip2 span { flex: 1; min-width: 0; } .tip2 .btn { height: 28px; }
+  .modal .min { width: 100%; height: 38px; margin: 0 0 20px; background: var(--ink); color: var(--paper); border: 1px solid var(--line-3); padding: 0 12px; font: inherit; font-size: 14px; }
+  .modal .min:focus { outline: none; border-color: var(--signal); }
+  /* what was asked to be shown on the map */
+  .showbar { display: none; flex-basis: 100%; align-items: center; gap: 10px; flex-wrap: wrap; padding: 7px 10px 7px 14px; border: 1px solid var(--signal); background: var(--signal-dim); font-size: 13px; }
+  .showbar.show { display: flex; } .showbar b { font-weight: 500; } .showbar .sn { flex: 1; min-width: 180px; color: var(--mute); } .showbar .sn b { color: var(--paper); }
+  .showbar .btn { height: 26px; padding: 0 10px; }
+  .canvas.showing svg.layers { opacity: .25; } .canvas.showing .tile.out { opacity: .55; }
+  .tile.shown { border-color: var(--signal); }
   .veil { position: fixed; inset: 0; z-index: 30; background: rgba(0,0,0,.55); display: grid; place-items: center; }
   .modal { width: 420px; background: var(--ink-2); border: 1px solid var(--line-3); padding: 26px; }
   .modal p { margin: 10px 0 22px; color: var(--mute); }
@@ -418,6 +450,14 @@
   .cmd.busy input { border-color: var(--signal); color: var(--mute); }
   .cmdout { display: none; position: absolute; left: 0; top: 38px; width: min(560px, 80vw); z-index: 25; background: var(--ink-2); border: 1px solid var(--line-3); padding: 14px 16px; box-shadow: 0 18px 50px rgba(0,0,0,.6); }
   .cmdout.show { display: block; }
+  .cmd input { padding-right: 34px; }
+  #cmdMic { position: absolute; right: 4px; top: 4px; width: 26px; height: 24px; padding: 0; border: 0; background: none; color: var(--mute-2); cursor: pointer; } #cmdMic:hover { color: var(--signal); }
+  .cmdout .log { max-height: min(52vh, 460px); overflow-y: auto; margin-right: -8px; padding-right: 8px; }
+  .cmdout .turn + .turn { margin-top: 14px; padding-top: 14px; border-top: 1px solid var(--line); }
+  .cmdout .said { color: var(--mute); font-size: 12.5px; margin-bottom: 6px; overflow-wrap: anywhere; }
+  .cmdout .foot { display: flex; gap: 8px; align-items: baseline; margin-top: 14px; padding-top: 10px; border-top: 1px solid var(--line); color: var(--mute-2); font-size: 12px; }
+  .cmdout .foot button { background: none; border: 0; padding: 0; color: var(--mute); cursor: pointer; } .cmdout .foot button:hover { color: var(--paper); }
+  .cmdout .try { display: block; width: 100%; text-align: left; margin-top: 6px; padding: 8px 10px; background: var(--ink); border: 1px solid var(--line-2); color: var(--mute); font: inherit; font-size: 13px; cursor: pointer; } .cmdout .try:hover { color: var(--paper); border-color: var(--line-3); }
   .cmdout .done { color: var(--paper); font-weight: 500; margin-bottom: 6px; }
   .cmdout .done.wait { color: var(--signal); animation: wpulse 1.4s ease-in-out infinite; }
   .cmdout .done.warn { color: var(--amber); }
@@ -483,12 +523,12 @@
   <header>
     <div class="brand"><div class="mark"><i></i><i></i><i></i><i></i></div><div class="wordmark">BRINBACK</div></div>
     <button class="update" id="update"></button>
-    <div class="cmd" id="cmd"><input id="cmdIn" autocomplete="off" spellcheck="false" placeholder="Tell Brinback what to do  ( . )"><div class="cmdout" id="cmdOut"></div></div>
+    <div class="cmd" id="cmd"><input id="cmdIn" autocomplete="off" spellcheck="false" placeholder="Tell Brinback what to do  ( . )"><button id="cmdMic" title="Say it: Windows voice typing (Win+H) writes it into the box, Enter sends it"><svg class="ico" viewBox="0 0 12 12" aria-hidden="true"><rect x="4.5" y=".8" width="3" height="6" rx="1.5" fill="none" stroke="currentColor"/><path d="M2.5 5.5a3.5 3.5 0 0 0 7 0M6 9v2.2" fill="none" stroke="currentColor"/></svg></button><div class="cmdout" id="cmdOut"></div></div>
     <div class="spacer"></div>
     <button class="btn ghost hb" id="undoBtn" disabled>Undo</button>
     <button class="btn ghost hb" id="histBtn" title="Every step Brinback took with your windows and groups - each one can be put back. And layouts you save by name.">History</button>
     <div class="live"><span class="pulse" id="pulse"></span><span class="cap" id="liveLabel">Live</span></div>
-    <div class="switch" id="swAuto" title="When a window that belongs to a group opens, put it in its place"><span class="track"></span><span class="cap">Auto-restore</span></div>
+    <div class="switch" id="swAuto" title="When the PC or an app starts again and its windows come back, put those of your groups where they were. A window you open yourself is never moved."><span class="track"></span><span class="cap">Auto-restore</span></div>
     <div class="switch" id="swSnap" title="Windows forgets snap groups when it restarts. Keep them as groups, so they come back."><span class="track"></span><span class="cap">Keep snap groups</span></div>
     <div class="switch" id="swStart"><span class="track"></span><span class="cap" id="swStartLabel">Start with Windows</span></div>
   </header>
@@ -497,7 +537,7 @@
     <aside>
       <div class="sec"><span class="cap">Saved groups</span><span class="secr"><button class="cap selall" id="selAll" hidden>Select all</button><span class="cap n" id="gCount"></span></span></div>
       <div class="list groups" id="groups"></div>
-      <div class="deploybar"><button class="btn primary wide" id="deploySel" disabled>Deploy selected</button><button class="btn danger" id="deleteSel" hidden>Delete</button></div>
+      <div class="deploybar"><button class="btn primary wide" id="deploySel" disabled>Deploy selected</button><button class="btn" id="combineSel" hidden title="Make one group of the ticked ones. Nothing on your screens moves.">Combine</button><button class="btn danger" id="deleteSel" hidden>Delete</button></div>
       <div class="sec"><span class="cap">On screen now</span><span class="cap n" id="dCount"></span></div>
       <div class="list detected" id="detected"></div>
       <div class="credit cap">Balkaris &middot; v<span id="ver"></span></div>
@@ -514,6 +554,7 @@
         <div class="seg" id="scope"><button data-s="claude">Claude</button><button data-s="all">All apps</button></div>
         <div class="seg scrs" id="scrs" style="display:none"></div>
         <div class="seg" id="zoom" title="With a group or layout selected: show only its screens, larger"><button data-z="fit">Zoom</button><button data-z="all">All screens</button></div>
+        <div class="showbar" id="showbar"></div>
       </div>
       <div class="stage" id="stage"><div class="canvas" id="canvas"></div></div>
       <section class="detail" id="detail"></section>
@@ -578,6 +619,7 @@ function freeName(base) {
 // Grouped: two stacked frames, the front one filled. Not grouped: one dashed frame.
 const ICON_GROUPED = '<svg class="ico" viewBox="0 0 12 12" aria-hidden="true"><path d="M3.5 3V.5h8v8H9" fill="none" stroke="currentColor"/><rect x=".5" y="3.5" width="8" height="8" fill="currentColor" fill-opacity=".22" stroke="currentColor"/></svg>';
 const ICON_FRONT = '<svg class="ico" viewBox="0 0 12 12" aria-hidden="true"><rect x=".5" y="4.5" width="7" height="7" fill="none" stroke="currentColor" stroke-opacity=".5"/><rect x="4.5" y=".5" width="7" height="7" fill="currentColor" fill-opacity=".25" stroke="currentColor"/></svg>';
+const ICON_STAR = '<svg class="ico" viewBox="0 0 12 12" aria-hidden="true"><path d="M6 1l1.5 3.2 3.5.5-2.5 2.4.6 3.5L6 8.9l-3.1 1.7.6-3.5L1 4.7l3.5-.5z"/></svg>';
 const ICON_LOOSE = '<svg class="ico" viewBox="0 0 12 12" aria-hidden="true"><rect x="1.5" y="1.5" width="9" height="9" fill="none" stroke="currentColor" stroke-dasharray="2 1.6"/></svg>';
 
 // Windows in a snap group that Windows made (2+ snapped windows on one screen), by handle.
@@ -609,12 +651,21 @@ async function act(op, body) {
     body: JSON.stringify(Object.assign({ op }, body || {}))
   });
   const j = await r.json().catch(() => ({ error: "No answer from Brinback." }));
+  // A favourite is only changed on a yes given for that one change.
+  if (r.status === 423 && j.favourite) {
+    if (await confirmBox(j.name + (j.many ? " are favourites" : " is a favourite"), "Favourites are kept as they are. " + j.what + " anyway?", "Yes, do it")) return act(op, Object.assign({}, body, { force: true }, j.id ? { id: j.id } : {}));      // that very step, whatever came since
+    const e = new Error(j.error); e.status = 423; e.kept = true; throw e;
+  }
   if (!r.ok || j.error) { const e = new Error(j.error || ("HTTP " + r.status)); e.status = r.status; throw e; }
   return j;
 }
 async function run(op, body, quiet) {
   try { const j = await act(op, body); if (!quiet && j.message) toast(j.message); await load(); return j; }
-  catch (e) { toast(e.message, true); throw e; }
+  catch (e) {
+    if (e.kept) { $("#detail")._html = null; if (document.activeElement) document.activeElement.blur(); toast("Left as it is."); render(); }     // a name typed or a window chosen goes back too
+    else toast(e.message, true);
+    throw e;
+  }
 }
 
 let busy = false;
@@ -623,6 +674,7 @@ async function load() {
   if (busy) return; busy = true;
   try {
     S = await getState();
+    S.groups.sort((a, b) => (b.fav ? 1 : 0) - (a.fav ? 1 : 0));         // favourites first, else in the order they are kept
     // After an update the window carries on with the new copy, but this page is still the old
     // version's. Load the new one - same address and key, so it simply reloads.
     if (pageVersion === null) pageVersion = S.version;
@@ -634,6 +686,7 @@ async function load() {
     for (const h of [...picked]) if (!live.has(h)) picked.delete(h);
     for (const id of [...ticked]) if (!S.groups.some(g => g.id === id)) ticked.delete(id);
     if (view.kind === "group" && !S.groups.some(g => g.id === view.id)) view = { kind: "live" };
+    freshenShown();
     render();
   } catch (e) {
     // 403: Brinback runs, but this window belongs to an earlier run of it.
@@ -647,11 +700,12 @@ setInterval(() => { if (!document.hidden && !pop && !marq && !drag && !document.
 document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
 
 // ------------------------------------------------------------------ helpers
-const winsInScope = () => S.windows.filter(w => scope === "all" || w.claude);
+const winsInScope = () => S.windows.filter(w => scope === "all" || w.claude || (shown && shown.hs.has(w.h)));
 const detectedInScope = () => scope === "all" ? S.detectedAll : S.detected;
 const monName = i => (S.monitors.find(m => m.i === i) || {}).name || "Off screen";
 const winByH = h => S.windows.find(w => w.h === h);
 const plural = (n, a, b) => n + " " + (n === 1 ? a : (b || a + "s"));
+const andAll = a => a.length < 2 ? a.join("") : a.slice(0, -1).join(", ") + " and " + a[a.length - 1];
 
 function toast(msg, err) {
   const t = $("#toast");
@@ -696,13 +750,15 @@ function choiceBox(title, text, buttons) {
 }
 
 function closePop() { if (pop) { pop.remove(); pop = null; } }
-document.addEventListener("mousedown", e => { if (pop && !pop.contains(e.target)) closePop(); });
+// On the way down (true): dragging on the map keeps the press to itself.
+document.addEventListener("mousedown", e => { if (pop && !pop.contains(e.target)) closePop(); }, true);
 document.addEventListener("keydown", e => {
   if (e.key !== "Escape") return;
   if (pop) { closePop(); return; }
   if (document.querySelector(".veil") || /INPUT|SELECT|TEXTAREA/.test((document.activeElement || {}).tagName || "")) return;
   if (view.kind !== "live") backToAll();
   else if (screenZoom != null) { screenZoom = null; render(); }
+  else if (shown) { showEverything(); keepTalk(); render(); }
 });
 
 // ------------------------------------------------------------------ render
@@ -719,13 +775,14 @@ function render() {
     if (up.error && up.error !== shownUpdateError) { shownUpdateError = up.error; toast("Update did not go through: " + up.error, true); }
   }
   const ci = $("#cmdIn");
-  ci.disabled = !S.ask && !cmdBusy;
-  ci.title = S.ask ? "Say it in your own words: \u201cput the website sessions side by side on Main\u201d, \u201cdelete the groups on Top left\u201d, \u201cminimize everything about invoices\u201d. Claude turns it into steps and Brinback does them - one Undo puts it all back."
+  ci.disabled = !S.ask && !cmdBusy; $("#cmdMic").hidden = isMac() || !S.ask;
+  ci.title = S.ask ? "Say it in your own words: \u201cput the website sessions side by side on Main\u201d, \u201cdelete the groups on Top left\u201d, \u201cminimize everything about invoices\u201d. Claude turns it into steps and Brinback does them - one Undo puts it all back. It goes on from what was said before."
                    : "Needs the Claude Code program on this computer (it uses your own Claude sign-in).";
   const ud = $("#undoBtn");
   ud.disabled = !S.undo;
   ud.title = S.undo ? "Put back: " + S.undo + "  (Ctrl+Z)" : "Nothing to undo";
   $("#swAuto").classList.toggle("on", S.settings.autoRestore);
+  if (isMac()) $("#swAuto").title = "When an app starts again with all its windows, put those of your groups in their places. A window you open yourself is never moved.";
   $("#swStart").classList.toggle("on", S.settings.startWithWindows);
   $("#swStartLabel").textContent = isMac() ? "Open at login" : "Start with Windows";
   $("#swSnap").style.display = isMac() ? "none" : "";
@@ -734,7 +791,7 @@ function render() {
   $("#pulse").classList.toggle("off", !S.settings.autoRestore);
   $("#liveLabel").textContent = S.settings.autoRestore ? "Watching" : "Paused";
   document.querySelectorAll("#scope button").forEach(b => b.classList.toggle("on", b.dataset.s === scope));
-  document.querySelectorAll("#filter button").forEach(b => b.classList.toggle("on", b.dataset.f === filter));
+  document.querySelectorAll("#filter button").forEach(b => b.classList.toggle("on", !shown && b.dataset.f === filter));
   document.querySelectorAll("#zoom button").forEach(b => b.classList.toggle("on", (b.dataset.z === "all") === zoomAll));
   $("#zoom").style.display = view.kind === "live" || screenZoom != null ? "none" : "";
   const fm = focusMons();
@@ -752,6 +809,7 @@ function render() {
   keepWhere();
   renderGroups();
   renderDetected();
+  renderShow();
   renderStage();
   const editing = document.activeElement && document.activeElement.closest && document.activeElement.closest("#detail") &&
                   /INPUT|SELECT/.test(document.activeElement.tagName);
@@ -775,19 +833,21 @@ function renderGroups() {
         '<div class="tick' + (ticked.has(g.id) ? " on" : "") + '" data-tick="' + esc(g.id) + '"></div>' +
         '<div style="min-width:0"><div class="name">' + (workingGroups().has(g.id) ? '<span class="wdot" title="Claude is working in a session of this group"></span>' : '') + esc(g.name) + '</div>' +
         '<div class="meta"><b>' + o + '</b>/' + n + ' open &middot; ' + esc([...new Set(g.slots.map(s => monName(s.mon)))].join(" + ")) + (g.auto ? ' &middot; auto' : '') + '</div></div>' +
-        miniLayout(g, cls) + '</div>';
+        '<div class="rr">' + (isMac() ? '' : '<button class="fav' + (g.fav ? ' on' : '') + '" data-fav="' + esc(g.id) + '" title="' + (g.fav ? 'A favourite: nothing changes or deletes it but you. Click to make it an ordinary group.' : 'Make it a favourite: nothing changes or deletes it but you') + '">' + ICON_STAR + '</button>') +
+        miniLayout(g, cls) + '</div></div>';
     }).join(""));
   }
   const n = ticked.size;
   const b = $("#deploySel");
   b.disabled = n === 0;
-  b.innerHTML = n ? 'Deploy ' + plural(n, "group") + ' <span class="k">' + n + '</span>' : "Tick groups to deploy together";
+  b.innerHTML = n ? 'Deploy ' + plural(n, "group") : "Tick groups to deploy together";
   const all = S.groups.length > 0 && n === S.groups.length;
   const sa = $("#selAll");
   sa.hidden = !S.groups.length || !!S.storeProblem;
   sa.textContent = all ? "Clear" : "Select all";
   const d = $("#deleteSel");
   d.hidden = n === 0;
+  $("#combineSel").hidden = n < 2 || isMac();
   d.textContent = all && n > 1 ? "Delete all" : "Delete";
 }
 
@@ -995,7 +1055,7 @@ function workingGroups() {
   return wgSet;
 }
 const inWorkingGroup = (w, st) => st.k === "g" && st.groups.some(g => workingGroups().has(g.id));
-const passes = (w, st) => (filter === "all" ? true : filter === "working" ? (w.working || inWorkingGroup(w, st)) : (filter === "grouped") === (st.k !== "u")) && matches(w);
+const passes = (w, st) => shown ? shown.hs.has(w.h) && matches(w) : (filter === "all" ? true : filter === "working" ? (w.working || inWorkingGroup(w, st)) : (filter === "grouped") === (st.k !== "u")) && matches(w);
 
 // The screens the current selection is on.
 function focusMons() {
@@ -1029,7 +1089,7 @@ function monLayers(m, wins, mem, hidden) {
     const sel = view.kind === "group" && view.id === gr.id;
     const z = sel ? -1 : ws.length ? Math.min(...ws.map(w => w.z)) : 1e9;
     const behind = !sel && (!ws.length || ws.every(w => hidden.has(w.h)));
-    out.push({ t: "g", id: gr.id, name: gr.name, n: mine.length, z, behind, snap: gr.snap, total: gr.slots.length, away: mine.length - ws.length });
+    out.push({ t: "g", id: gr.id, name: gr.name, n: mine.length, z, behind, snap: gr.snap, fav: gr.fav, total: gr.slots.length, away: mine.length - ws.length });
   }
   for (const d of (S.detectedAll || [])) {
     const hs = d.snap || [];
@@ -1095,7 +1155,7 @@ function renderStage() {
         ". Drag it onto another screen to move it there.";
       const busy = L.t === "g" && workingGroups().has(L.id);
       return '<span class="chip' + (on ? " on" : "") + (L.unsaved ? " snap" : "") + (L.behind ? " back" : "") + '" ' + attr + ' title="' + esc(tip + (busy ? " Claude is working in one of its sessions." : "")) + '">' +
-        (busy ? '<span class="wdot"></span>' : '') + '<span class="cn">' + esc(L.name) + '</span><i>' + L.n + '</i></span>';
+        (busy ? '<span class="wdot"></span>' : '') + (L.fav ? '<span class="favi">' + ICON_STAR + '</span>' : '') + '<span class="cn">' + esc(L.name) + '</span><i>' + L.n + '</i></span>';
     }).join("");
     html += '<div class="mh' + (dim ? " dim" : "") + (alone ? " wrap" : "") + '" data-mon="' + m.i + '" style="left:' + cd.left.toFixed(1) + 'px;top:' + (cd.top - g.head).toFixed(1) + 'px;width:' + cd.w.toFixed(1) + 'px;height:' + g.head + 'px">' +
       '<span class="mn" data-zm="' + m.i + '" title="' + esc(m.name + " - " + m.w + " x " + m.h + (alone ? " - click to see every screen again" : " - click to see this screen alone, with every group's full name")) + '"><b>' + esc(m.name) + '</b>' + (!layers.length && cd.w > 250 ? ' ' + m.w + '&times;' + m.h : '') + '</span>' +
@@ -1137,17 +1197,23 @@ function renderStage() {
       // Drawn in stack order, except: windows the filter or search picks out come in front of the
       // rest (an ungrouped window hidden behind a group must still show under "Not grouped"), and
       // a lit group on top of everything, so a group stacked behind another shows while you point at it.
-      const sifting = filter !== "all" || !!query;
+      const sifting = filter !== "all" || !!query || !!shown;
+      // Two windows that are shown and lie on top of each other: the one in front says so.
+      const lit = shown ? here.filter(w => shown.hs.has(w.h)) : [], under = new Map();
+      for (const h of hiddenSet(lit)) {
+        const w = winByH(h), over = lit.filter(o => o.z < w.z && o.h !== h).map(o => [o, Math.max(0, Math.min(o.vx + o.vw, w.vx + w.vw) - Math.max(o.vx, w.vx)) * Math.max(0, Math.min(o.vy + o.vh, w.vy + w.vh) - Math.max(o.vy, w.vy))]).sort((a, b) => b[1] - a[1] || a[0].z - b[0].z)[0];
+        if (over) under.set(over[0].h, (under.get(over[0].h) || 0) + 1);
+      }
       const rank = w => litWin.has(w.h) ? 2 : (picked.has(w.h) || (sifting && passes(w, statusOf(w, mem, snaps)))) ? 1 : 0;
       const order = here.map((w, i) => [w, i]).sort((a, b) => rank(a[0]) - rank(b[0]) || a[1] - b[1]).map(x => x[0]);
       for (const w of order) {
         const st = statusOf(w, mem, snaps), on = picked.has(w.h);
         const out = !on && !passes(w, st);
         const sub = (w.working ? '<b class="wk">working</b> &middot; ' : '') +
-          (on ? "picked" : st.k === "g" ? names(w.h) : st.k === "s" ? "snap group &middot; not saved" : (w.max ? "maximized &middot; not grouped" : "not grouped"));
+          (on ? "picked" : st.k === "g" ? names(w.h) : st.k === "s" ? "snap group &middot; not saved" : (w.max ? "maximized &middot; not grouped" : "not grouped")) + (under.has(w.h) ? ' &middot; +' + under.get(w.h) + ' behind' : '');
         const r = inCard(cd, s, w.vx, w.vy, w.vw, w.vh); if (!r) continue;
         tiles += tileHtml("pick" + (on ? " on" : "") + (w.working ? " busy" : "") + (litWin.has(w.h) ? " hl" : "") + (st.k === "u" ? " loose" : "") + (st.k === "s" ? " snapm" : "") +
-                          (out ? " out" : "") + (query && matches(w) ? " match" : ""), r, w.title, sub, 'data-pick="' + w.h + '"' + memAttrs(w.h, mem, snaps), null, st.k === "u" ? "u" : "g");
+                          (out ? " out" : "") + (query && matches(w) ? " match" : "") + (shown && !out ? " shown" : ""), r, w.title, sub, 'data-pick="' + w.h + '"' + memAttrs(w.h, mem, snaps), null, st.k === "u" ? "u" : "g");
       }
     } else if (view.kind === "detected") {
       // Ticked windows are drawn last, so a layout sitting BEHIND others is shown in front while you
@@ -1166,14 +1232,14 @@ function renderStage() {
         if (sel.has(w.h)) tiles += tileHtml("on pick" + (st.k === "s" ? " snapm" : ""), r, w.title,
                                             (st.k === "g" ? names(w.h) : st.k === "s" ? "snap group" : "not grouped") + " &middot; click to drop", 'data-dpick="' + w.h + '"' + ma, null, mark);
         else if (d && w.mon === d.mon) tiles += tileHtml("off", r, w.title, "click to add", 'data-dpick="' + w.h + '"' + ma, null, mark);
-        else tiles += tileHtml("ghost", r, w.title, "", ma, null, mark);
+        else tiles += tileHtml("ghost", r, w.title, "", 'data-gh="' + w.h + '"' + ma, null, mark);
       }
     } else if (view.kind === "group") {
       const gr = S.groups.find(x => x.id === view.id);
       const used = new Set(gr ? gr.slots.filter(sl => sl.open).map(sl => sl.h) : []);
       for (const w of here) if (!used.has(w.h)) {
         const r = inCard(cd, s, w.vx, w.vy, w.vw, w.vh);
-        if (r) tiles += tileHtml("ghost", r, w.title, "", memAttrs(w.h, mem, snaps), null, mem.has(w.h) ? "g" : "u");
+        if (r) tiles += tileHtml("ghost", r, w.title, "", 'data-gh="' + w.h + '"' + memAttrs(w.h, mem, snaps), null, mem.has(w.h) ? "g" : "u");
       }
       if (gr) for (const sl of gr.slots.slice().sort((a, b) => b.z - a.z)) {
         if (sl.mon !== m.i) continue;
@@ -1181,7 +1247,8 @@ function renderStage() {
         const r = inCard(cd, s, v.x, v.y, v.w, v.h); if (!r) continue;
         const n = String(sl.i + 1).padStart(2, "0");
         const how = sl.layout ? "snap group" : sl.zone ? "snaps" : "placed";
-        if (sl.open) tiles += tileHtml("on", r, sl.title, "open &middot; " + how, 'data-slot="' + sl.i + '" data-gm="' + esc(gr.id) + '"', n, "g");
+        if (sl.open && sl.other) tiles += tileHtml("missing", r, sl.savedTitle || sl.title, "shows " + esc(sl.other) + " &middot; open or replace", 'data-miss="' + sl.i + '" data-gm="' + esc(gr.id) + '"', n);
+        else if (sl.open) tiles += tileHtml("on", r, sl.title, "open &middot; " + how, 'data-slot="' + sl.i + '" data-gm="' + esc(gr.id) + '"', n, "g");
         else tiles += tileHtml("missing", r, sl.title, sl.inMain ? "in Claude's main window &middot; own window or replace" : "not open &middot; open or replace", 'data-miss="' + sl.i + '" data-gm="' + esc(gr.id) + '"', n);
       }
     }
@@ -1287,6 +1354,16 @@ document.addEventListener("keydown", e => {
   run("setting", { key: "hotkey", value: mods.concat(key).join("+") }).catch(() => {}).finally(renderDetail);
 }, true);
 
+// Under a group's name: a group on the same screen with the same windows - likely one layout - and, for a
+// favourite, windows snapped with it now that it does not have (nothing adds them by itself).
+function groupHints(gr) {
+  if (isMac()) return "";
+  const twin = S.groups.filter(g => g.id !== gr.id && mostlyOn(g) === mostlyOn(gr)).map(g => ({ g, n: shares(gr, g) })).filter(x => x.n).sort((a, b) => b.n - a.n)[0];
+  const ex = (gr.extra || []).map(winByH).filter(Boolean);
+  return (twin ? '<div class="tip2"><span>' + plural(twin.n, "window") + (twin.n === 1 ? ' is' : ' are') + ' also in <b>' + esc(twin.g.name) + '</b>.</span><button class="btn" data-combine="' + esc(twin.g.id) + '">Combine the two</button></div>' : '') +
+    (ex.length ? '<div class="tip2"><span>Snapped with it now, but not in the group: <b>' + ex.map(w => esc(w.title)).join(", ") + '</b>.</span><button class="btn" data-addextra="1">Add</button></div>' : '');
+}
+
 function renderDetail() {
   const el = $("#detail");
   if (view.kind === "live") {
@@ -1299,9 +1376,9 @@ function renderDetail() {
     const rows = all.filter(w => picked.has(w.h) || passes(w, st.get(w.h)))
                     .sort((a, b) => (st.get(a.h).k === "u" ? 0 : 1) - (st.get(b.h).k === "u" ? 0 : 1) || (a.mon - b.mon) || (a.z - b.z));
     const addOpts = '<option value="">Add to group...</option>' + S.groups.map(gr => '<option value="' + esc(gr.id) + '">' + esc(gr.name) + '</option>').join("");
-    const fl = (f, label) => '<button class="cnt' + (filter === f ? " on" : "") + '" data-filter="' + f + '">' + label + '</button>';
+    const fl = (f, label) => '<button class="cnt' + (!shown && filter === f ? " on" : "") + '" data-filter="' + f + '">' + label + '</button>';
     setHTML(el,
-      '<div class="dhead"><div><div class="dtitle">' + (n ? plural(n, "window") + " picked" : "Everything on screen") + '</div>' +
+      '<div class="dhead"><div><div class="dtitle">' + (n ? plural(n, "window") + " picked" : shown ? esc(shown.about.charAt(0).toUpperCase() + shown.about.slice(1)) : "Everything on screen") + '</div>' +
       '<div class="dmeta meta">' + fl("all", plural(all.length, "window")) + ' &middot; ' + fl("grouped", '<b>' + nGrouped + '</b> grouped') + ' &middot; ' +
         fl("loose", '<b>' + (all.length - nGrouped) + '</b> not grouped') + ' &middot; ' +
         fl("working", '<b>' + all.filter(w => w.working).length + '</b> working') + ' &middot; ' + plural(S.monitors.length, "screen") + '</div></div>' +
@@ -1331,7 +1408,9 @@ function renderDetail() {
               '<span class="meta">' + esc(monName(w.mon)) + '</span>' + said +
               '<button class="x fr" data-front="' + w.h + '" title="Bring to front">' + ICON_FRONT + '</button></div>';
           }).join("") + '</div>'
-        : '<p class="hint" style="margin-top:16px">' + (query ? 'No window matches <b>' + esc(query) + '</b>.' : filter === "loose" ? 'Every window is in a group.' : filter === "working" ? 'Claude is not working in any open session right now.' : 'Nothing here.') + '</p>') +
+        : shown ? '' : '<p class="hint" style="margin-top:16px">' + (query ? 'No window matches <b>' + esc(query) + '</b>.' : filter === "loose" ? 'Every window is in a group.' : filter === "working" ? 'Claude is not working in any open session right now.' : 'Nothing here.') + '</p>') +
+      (shown && shown.closed.length ? '<div class="cap" style="margin:18px 0 4px">Not open</div><div class="wl">' + shown.closed.map((c, i) => '<div class="wrow" style="cursor:default"><span></span><span class="name">' + esc(c.title) + '</span><span class="meta">' + esc(c.app || "") + '</span><span class="st s">' +
+        esc([c.folder, ago(c.active)].filter(Boolean).join(" \u00b7 ")) + '</span><button class="btn" style="height:26px;padding:0 10px" data-topen="' + i + '">Open</button></div>').join("") + '</div>' : '') +
       '<p class="hint" style="margin-top:14px">Tick windows here, click them on the map or drag a box around them there (Ctrl or Shift adds to what is picked) - across any screens - then arrange them, save them as a group or add them to one. ' +
         '<b>On screen now</b> lists the layout on every screen' + (isMac() ? '' : ' by itself, several per screen if that is how they are') + '.</p>');
     return;
@@ -1372,7 +1451,7 @@ function renderDetail() {
   const gr = S.groups.find(x => x.id === view.id);
   if (!gr) { view = { kind: "live" }; return renderDetail(); }
   $("#viewLabel").textContent = "Group - " + gr.name;
-  const missing = gr.slots.filter(s => !s.open).length, inMain = gr.slots.filter(s => !s.open && s.inMain).length;
+  const others = gr.slots.filter(s => s.open && s.other).length, missing = gr.slots.filter(s => !s.open).length, inMain = gr.slots.filter(s => !s.open && s.inMain).length;
   const used = new Set(gr.slots.filter(s => s.open).map(s => s.h));
   const candidates = winsInScope().filter(w => !used.has(w.h));
   const nLayout = gr.slots.filter(s => s.layout).length, nZone = gr.slots.filter(s => !s.layout && s.zone).length, nPlaced = gr.slots.length - nLayout - nZone;
@@ -1381,6 +1460,7 @@ function renderDetail() {
   setHTML(el,
     '<div class="dhead"><div><div class="dtitle"><input id="renameIn" value="' + esc(gr.name) + '" autocomplete="off"></div>' +
     '<div class="dmeta meta"><b>' + gr.open + '</b>/' + gr.slots.length + ' open' + (missing > inMain ? ' &middot; <span style="color:var(--amber)">' + (missing - inMain) + ' not open</span>' : '') + (inMain ? ' &middot; <span style="color:var(--amber)">' + inMain + " in Claude's main window</span>" : '') +
+    (others ? ' &middot; <span style="color:var(--amber)">' + (others === 1 ? '1 shows another chat' : others + ' show other chats') + '</span>' : '') +
     ' &middot; ' + esc(screens) + ' &middot; saved ' + esc(gr.saved || "") + '</div>' +
     '<div class="dmeta meta" style="margin-top:2px">Deploys ' + how + '</div></div>' +
     '<div class="actions">' +
@@ -1389,18 +1469,19 @@ function renderDetail() {
       '<button class="btn" id="minGroup" title="Minimize its windows"' + (gr.open ? '' : ' disabled') + '>Minimize</button>' +
       '<button class="btn" id="showGroup" title="Bring its windows to the front and outline them; windows that are not open show where they would go">Show on screen</button>' +
       '<button class="btn" id="updateGroup" title="Save where this group\'s windows are right now">Update positions</button>' +
-      '<div class="switch' + (gr.auto ? " on" : "") + '" id="swGroupAuto" style="margin:0 6px" title="Put this group back by itself when its windows open"><span class="track"></span><span class="cap">Auto</span></div>' +
+      '<div class="switch' + (gr.auto ? " on" : "") + '" id="swGroupAuto" style="margin:0 6px" title="Put this group back by itself after a restart"><span class="track"></span><span class="cap">Auto</span></div>' +
+      (isMac() ? '' : '<button class="btn" data-fav="' + esc(gr.id) + '" title="' + (gr.fav ? 'Nothing changes or deletes a favourite but you, and Brinback asks first. Click to make it an ordinary group.' : 'Nothing changes or deletes a favourite but you, and Brinback asks first') + '">' + ICON_STAR.replace('"ico"', '"ico fst' + (gr.fav ? ' on' : '') + '"') + (gr.fav ? 'Favourite' : 'Make favourite') + '</button>') +
       '<button class="btn ghost danger" id="deleteGroup">Delete</button>' +
-    '</div></div>' +
+    '</div></div>' + groupHints(gr) +
     '<div class="slots">' + gr.slots.map(s => {
       const opts = '<option value="">' + (s.open ? "Swap for..." : "Replace with...") + '</option>' +
         candidates.map(w => '<option value="' + w.h + '">' + esc(w.title) + '</option>').join("");
-      return '<div class="slot">' +
+      return '<div class="slot" data-si="' + s.i + '">' +
         '<span class="ix">' + String(s.i + 1).padStart(2, "0") + '</span>' +
-        '<span class="name" style="' + (s.open ? "" : "color:var(--mute)") + '">' + esc(s.title) + '</span>' +
+        '<span class="name" style="' + (s.open && !s.other ? "" : "color:var(--mute)") + '">' + esc(s.other ? s.savedTitle || s.title : s.title) + (s.other ? ' <span class="meta" style="color:var(--amber)">shows ' + esc(s.other) + '</span>' : '') + '</span>' +
         '<span class="meta">' + esc(monName(s.mon)) + '</span>' +
         '<span class="meta">' + s.w + ' &times; ' + s.h2 + (s.max ? " max" : "") + '</span>' +
-        (s.open ? '<span class="st ok">open &middot; ' + (s.layout ? 'snap group' : s.zone ? 'snaps' : 'placed') + '</span>'
+        (s.open && !s.other ? '<span class="st ok">open &middot; ' + (s.layout ? 'snap group' : s.zone ? 'snaps' : 'placed') + '</span>'
                 : '<span class="miss">' + (s.kind ? '<button class="btn" data-openslot="' + s.i + '" title="' + esc(openWhat(s)) + ' - it goes into its place when it opens">' + (s.inMain ? "Own window" : "Open") + '</button>' : '') +
                   '<select class="dark" data-replace="' + s.i + '">' + opts + '</select></span>') +
         '<button class="x" title="Remove from group" data-remove="' + s.i + '">&times;</button>' +
@@ -1413,8 +1494,242 @@ function renderDetail() {
     (missing ? '<p class="hint" style="margin-top:10px">A dashed slot is a window that is not open. <b>Open</b> opens it again - a Claude session in a window of its own, a Chrome or Edge window with the tabs it had, any other app by its program - and the window goes into its place. Or click it on the map, or use <b>Replace with</b>, to put another open window in that place.</p>' : ''));
 }
 
+// ------------------------------------------------------------------ right-click
+// What can be done with the thing under the mouse, where the mouse is. In a text box the browser's
+// own menu stays (copy, paste, spelling).
+function openMenu(x, y, cap, items) {
+  closePop();
+  const m = buildMenu(items, cap); if (!m) return;
+  let wait = null;
+  const cur = () => m._sub || m;
+  const pointAt = b => { for (const o of b.parentNode.querySelectorAll(":scope > .mi.at")) o.classList.remove("at"); b.classList.add("at"); };
+  const closeSub = () => { if (m._sub) { m._sub.remove(); m._sub = null; } };
+  const openSub = (b, first) => {
+    if (m._sub && m._sub._of === b) return;
+    closeSub();
+    const s = buildMenu(b._it.sub, null); if (!s) return;
+    s._of = b; m._sub = s; m.appendChild(s);
+    const r = b.getBoundingClientRect(), w = s.offsetWidth, h = s.offsetHeight;
+    s.style.left = (r.right + w - 2 <= window.innerWidth - 8 ? r.right - 2 : Math.max(8, r.left - w + 2)) + "px";
+    s.style.top = Math.max(8, Math.min(window.innerHeight - 8 - h, r.top - 7)) + "px";
+    if (first) { const f = s.querySelector(".mi:not(.off)"); if (f) pointAt(f); }
+  };
+  const use = b => {
+    if (!b || b.classList.contains("off")) return;
+    if (b._it.sub) { openSub(b, true); return; }
+    const go = b._it.go; closePop(); go();
+  };
+  m.addEventListener("mouseover", e => {
+    const b = e.target.closest(".mi"); if (!b) return;
+    clearTimeout(wait);
+    pointAt(b);
+    if (b.parentNode !== m) return;
+    // A moment's grace, so the way across to the open sublist does not close it.
+    const act = () => { if (b._it.sub && !b.classList.contains("off")) openSub(b, false); else closeSub(); };
+    if (m._sub && m._sub._of !== b) wait = setTimeout(() => { if (b.classList.contains("at")) act(); }, 170); else act();
+  });
+  m.addEventListener("click", e => use(e.target.closest(".mi")));
+  m.addEventListener("contextmenu", e => { e.preventDefault(); e.stopPropagation(); });
+  m.addEventListener("keydown", e => {
+    const list = [...cur().querySelectorAll(":scope > .mi:not(.off)")], at = list.findIndex(b => b.classList.contains("at"));
+    const step = n => { if (list.length) { const b = list[(n + list.length) % list.length]; pointAt(b); b.scrollIntoView({ block: "nearest" }); } };
+    if (e.key === "ArrowDown") step(at + 1);
+    else if (e.key === "ArrowUp") step(at < 0 ? -1 : at - 1);
+    else if (e.key === "Home") step(0);
+    else if (e.key === "End") step(-1);
+    else if (e.key === "ArrowRight") { if (at >= 0 && list[at]._it.sub) openSub(list[at], true); }
+    else if (e.key === "ArrowLeft") closeSub();
+    else if (e.key === "Enter" || e.key === " ") use(list[at]);
+    else if (e.key === "Escape") { if (m._sub) closeSub(); else closePop(); }
+    else if (e.key === "Tab") closePop();
+    else return;
+    e.preventDefault(); e.stopPropagation();
+  });
+  document.body.appendChild(m); pop = m;
+  m.style.left = Math.max(8, Math.min(x, window.innerWidth - 8 - m.offsetWidth)) + "px";
+  m.style.top = Math.max(8, Math.min(y, window.innerHeight - 8 - m.offsetHeight)) + "px";
+  m.focus({ preventScroll: true });
+}
+// items: { label, go, sub, hint, off, danger }, or "-" for a line. Falsy ones are left out.
+function buildMenu(items, cap) {
+  const list = items.filter(Boolean).filter((x, i, a) => x !== "-" || (i > 0 && a[i - 1] !== "-" && i < a.length - 1));
+  if (!list.length) return null;
+  const m = document.createElement("div"); m.className = "menu"; m.tabIndex = -1; m.setAttribute("role", "menu");
+  if (cap) { const c = document.createElement("div"); c.className = "mcap"; c.textContent = cap; m.appendChild(c); }
+  for (const it of list) {
+    const d = document.createElement("div");
+    if (it === "-") { d.className = "msep"; m.appendChild(d); continue; }
+    d.className = "mi" + (it.off || (it.sub && !it.sub.length) ? " off" : "") + (it.danger ? " danger" : "");
+    d.setAttribute("role", "menuitem"); d._it = it;
+    d.innerHTML = '<span class="ml">' + esc(it.label) + '</span>' + (it.hint ? '<span class="mk">' + esc(it.hint) + '</span>' : '') + (it.sub ? '<span class="mk" style="font-size:14px">\u203a</span>' : '');
+    m.appendChild(d);
+  }
+  return m;
+}
+const quiet = p => { p.catch(() => {}); };
+const go = (op, body) => () => quiet(run(op, body));
+const toScreens = (skip, f) => screenOrder().filter(m => m.i !== skip).map(m => ({ label: m.name, go: () => { toast("Moving to " + m.name + " \u2026"); f(m.i); } }));
+const starred = g => (g.fav ? "\u2605 " : "") + g.name;
+function mostlyOn(g) {
+  const n = new Map(); for (const s of g.slots) n.set(s.mon, (n.get(s.mon) || 0) + 1);
+  const b = [...n.entries()].sort((a, b) => b[1] - a[1])[0]; return b ? b[0] : null;
+}
+const canOpen = s => (!s.open && !!s.kind) || !!s.other;
+// Everything of a group that is not open, one after the other.
+async function openMissing(id) {
+  const g = groupBy(id); if (!g) return;
+  const todo = g.slots.filter(canOpen).map(s => s.i);
+  toast("Opening " + plural(todo.length, "window") + " of " + g.name + ". Hands off the keyboard until they are there.");
+  for (const index of todo) { try { await run("openSlot", { id, index }); } catch (e) { } }
+}
+function groupMenu(g) {
+  const full = !isMac(), miss = g.slots.filter(canOpen).length, from = mostlyOn(g);
+  const rest = S.groups.filter(o => o.id !== g.id).map(o => ({ o, n: shares(g, o) })).sort((a, b) => b.n - a.n);
+  return [
+    view.kind === "group" && view.id === g.id ? { label: "Back to everything", go: backToAll } : { label: "Show it on the map", go: () => openGroup(g.id) },
+    "-",
+    { label: "Bring to front", off: !g.open, go: go("front", { id: g.id }) },
+    { label: "Deploy", hint: "to its places", go: go("deploy", { ids: [g.id] }) },
+    { label: "Minimize", off: !g.open, go: go("minimize", { id: g.id }) },
+    { label: "Outline it on my screens", go: go("overlay", { id: g.id }) },
+    full && miss > 0 && { label: miss === 1 ? "Open the missing window" : "Open the " + miss + " missing windows", go: () => openMissing(g.id) },
+    full && { label: "Move to screen", sub: toScreens(from, to => quiet(run("moveGroup", { id: g.id, from, to }))) },
+    "-",
+    full && { label: g.fav ? "No longer a favourite" : "Make it a favourite", hint: g.fav ? "" : "\u2605", go: () => toggleFav(g.id) },
+    full && { label: "Combine with", sub: rest.map(x => ({ label: starred(x.o), hint: x.n ? "shares " + x.n : "", go: () => combineGroups([g.id, x.o.id]) })) },
+    { label: "Rename", go: () => { openGroup(g.id); const r = $("#renameIn"); if (r) { r.focus(); r.select(); } } },
+    { label: "Update positions", hint: "to where it is now", go: go("update", { id: g.id }) },
+    { label: g.auto ? "Turn Auto off" : "Turn Auto on", go: go("auto", { id: g.id, on: !g.auto }) },
+    { label: ticked.has(g.id) ? "Untick" : "Tick", go: () => { ticked.has(g.id) ? ticked.delete(g.id) : ticked.add(g.id); saveTicks(); renderGroups(); } },
+    "-",
+    { label: "Delete", danger: true, go: () => deleteGroups([g.id]) }];
+}
+function tickedMenu() {
+  const ids = [...ticked];
+  return [
+    { label: "Deploy them", go: go("deploy", { ids }) },
+    !isMac() && { label: "Combine into one group", go: () => combineGroups(ids) },
+    !isMac() && { label: "Make them favourites", hint: "\u2605", go: go("favourite", { ids, on: true }) },
+    { label: "Clear the ticks", go: () => { ticked.clear(); saveTicks(); renderGroups(); } },
+    "-",
+    { label: "Delete them", danger: true, go: () => deleteGroups(ids) }];
+}
+async function closeWins(hs) {
+  const ws = hs.map(winByH).filter(Boolean); if (!ws.length) return;
+  if (await confirmBox(ws.length === 1 ? "Close " + ws[0].title + "?" : "Close " + ws.length + " windows?",
+      (ws.length === 1 ? "" : ws.map(w => w.title).join(", ") + ". ") + "What is not saved in " + (ws.length === 1 ? "it" : "them") + " is lost, and Undo does not bring it back.", "Close", true)) quiet(run("closeWindows", { handles: hs }));
+}
+const addTo = (hs, after) => S.groups.filter(g => hs.some(h => !g.slots.some(s => s.open && !s.other && s.h === h)))
+  .map(g => ({ label: starred(g), go: () => run("addToGroup", { id: g.id, handles: hs }).then(() => { if (after) after(); }, () => {}) }));
+// One window. gr and index: its place in the group that is open.
+function windowMenu(h, gr, index) {
+  const w = winByH(h); if (!w) return [];
+  const full = !isMac(), set = view.kind === "live" ? picked : view.kind === "detected" ? dpick : null, mine = membership().get(h) || [];
+  // In the place of a chat a group remembers, but showing another one: it is not in that group.
+  const place = g => g.slots.find(s => s.open && !s.other && s.h === h), own = mine.filter(place);
+  const used = gr ? new Set(gr.slots.filter(s => s.open && !s.other).map(s => s.h)) : null;
+  return [
+    { label: "Bring to front", go: go("frontWindow", { handle: h }) },
+    full && { label: "Minimize", off: w.min, go: go("minimizeWindows", { handles: [h] }) },
+    full && { label: "Move to screen", off: w.min, sub: toScreens(w.mon, to => quiet(run("moveWindows", { handles: [h], to }))) },
+    set && { label: set.has(h) ? "Unpick" : "Pick", go: () => { set.has(h) ? set.delete(h) : set.add(h); render(); } },
+    "-",
+    ...mine.filter(g => !gr || g.id !== gr.id).slice(0, 3).flatMap(g => [{ label: "Bring " + g.name + " to front", hint: "its group", go: go("front", { id: g.id }) }, { label: "Show " + g.name + " on the map", go: () => openGroup(g.id) }]),
+    "-",
+    { label: "Add to group", sub: addTo([h]) },
+    !own.length && { label: "Save as a new group", go: () => saveAs([h], w.title.slice(0, 40)) },
+    gr && { label: "Swap it for", sub: winsInScope().filter(o => !used.has(o.h)).map(o => ({ label: o.title, hint: monName(o.mon), go: go("replace", { id: gr.id, index, handle: o.h }) })) },
+    ...(gr ? [gr] : own.slice(0, 3)).map(g => ({ label: "Take it out of " + g.name, go: () => { const s = place(g); if (s) quiet(run("removeSlot", { id: g.id, index: s.i })); } })),
+    "-",
+    full && { label: "Close the window", danger: true, go: () => closeWins([h]) }];
+}
+function pickedMenu(hs) {
+  const full = !isMac(), clear = () => { picked.clear(); render(); };
+  return [
+    { label: "Bring them to front", go: go("frontHandles", { handles: hs }) },
+    full && { label: hs.length > 4 ? "First 4 side by side" : "Side by side", go: go("sideBySide", { handles: hs }) },
+    full && { label: "Minimize them", go: go("minimizeWindows", { handles: hs }) },
+    full && { label: "Move them to screen", sub: toScreens(null, to => quiet(run("moveWindows", { handles: hs, to }))) },
+    "-",
+    { label: "Save as a group", go: () => saveAs(hs, monName((winByH(hs[0]) || {}).mon)) },
+    { label: "Add them to group", sub: addTo(hs, clear) },
+    { label: "Clear the picks", go: clear },
+    "-",
+    full && { label: "Close them", danger: true, go: () => closeWins(hs) }];
+}
+function missingMenu(gr, s) {
+  const used = new Set(gr.slots.filter(o => o.open && !o.other).map(o => o.h));
+  return [
+    canOpen(s) && { label: openLabel(s), go: () => openSlot(gr, s.i) },
+    { label: "Replace it with", sub: winsInScope().filter(w => !used.has(w.h)).map(w => ({ label: w.title, hint: monName(w.mon), go: go("replace", { id: gr.id, index: s.i, handle: w.h }) })) },
+    "-",
+    { label: "Take it out of " + gr.name, danger: true, go: go("removeSlot", { id: gr.id, index: s.i }) }];
+}
+function detectedMenu(d) {
+  const hs = d.snap && d.snap.length ? d.snap : d.handles, full = !isMac(), saved = d.savedAs && S.groups.find(g => g.name === d.savedAs);
+  const ds = detectedInScope() || [], own = ds.find(x => x === d) || ds.find(x => (x.snap && x.snap.length ? x.snap : x.handles).some(h => hs.includes(h)));
+  return [
+    own && { label: "Show it on the map", go: () => openDetected(own.key) },
+    { label: "Bring to front", go: go("frontHandles", { handles: hs }) },
+    full && { label: "Minimize", go: go("minimizeWindows", { handles: hs }) },
+    full && { label: "Move to screen", sub: toScreens(d.mon, to => quiet(run("moveWindows", { handles: hs, to }))) },
+    "-",
+    saved ? { label: "Open " + saved.name, hint: "its group", go: () => openGroup(saved.id) } : { label: "Save as a group", go: () => saveAs(hs, d.monName) },
+    { label: "Add its windows to group", sub: addTo(hs) }];
+}
+function anywhereMenu() {
+  return [
+    !isMac() && { label: "Undo", hint: S.undo ? S.undo.slice(0, 26) : "", off: !S.undo, go: doUndo },
+    !isMac() && { label: "History", go: openHistory },
+    { label: "Refresh", go: () => location.reload() }];
+}
+function screenMenu(i) {
+  const here = winsInScope().filter(w => !w.min && w.mon === i), hid = hiddenSet(here), seen = here.filter(w => !hid.has(w.h)).map(w => w.h), full = !isMac();
+  return [
+    { label: screenZoom === i ? "Show every screen" : "Show this screen alone", go: () => { screenZoom = screenZoom === i ? null : i; render(); } },
+    "-",
+    { label: "Save what is on it as a group", hint: plural(seen.length, "window"), off: !seen.length, go: () => saveAs(seen, monName(i)) },
+    view.kind === "live" && { label: "Pick every window on it", off: !here.length, go: () => { for (const w of here) picked.add(w.h); render(); } },
+    full && { label: "Minimize everything on it", off: !here.length, go: go("minimizeWindows", { handles: here.map(w => w.h) }) },
+    "-"].concat(anywhereMenu());
+}
+document.addEventListener("contextmenu", e => {
+  const t = e.target;
+  if (!S || !t.closest || t.closest("input,textarea,select,code") || document.querySelector(".veil") || String(getSelection()).trim()) return;
+  e.preventDefault();
+  const at = (sel, a) => { const x = t.closest(sel); return x ? x.getAttribute(a) : null; };
+  const show = (cap, items) => openMenu(e.clientX, e.clientY, cap, items);
+  const gr = view.kind === "group" ? groupBy(view.id) : null;
+  const gid = at("#groups [data-id]", "data-id") || at("[data-gsel]", "data-gsel");
+  if (gid) {
+    const g = groupBy(gid); if (!g) return;
+    if (ticked.size > 1 && ticked.has(gid) && t.closest("#groups")) show(plural(ticked.size, "group") + " ticked", tickedMenu()); else show(g.name, groupMenu(g));
+    return;
+  }
+  // The rows list the layouts of the scope, the map all of them: the same key is not the same layout.
+  const row = at("#detected [data-key]", "data-key"), key = row || at("[data-dsel]", "data-dsel");
+  if (key) { const d = ((row ? detectedInScope() : S.detectedAll) || []).find(x => x.key === key); if (d) show(d.monName + (d.kind === "snap" ? ", snap group" : ""), detectedMenu(d)); return; }
+  const si = at("[data-miss]", "data-miss") || at("[data-slot]", "data-slot") || at("[data-si]", "data-si");
+  if (gr && si != null) {
+    const s = gr.slots[+si]; if (!s) return;
+    if (s.open && !s.other) show(s.title, windowMenu(s.h, gr, s.i)); else show(s.savedTitle || s.title, missingMenu(gr, s));
+    return;
+  }
+  const h = at("[data-pick]", "data-pick") || at("[data-dpick]", "data-dpick") || at("[data-wpick]", "data-wpick") || at("[data-gh]", "data-gh") || at("[data-sh]", "data-sh");
+  if (h) {
+    if (view.kind === "live" && picked.size > 1 && picked.has(h)) show(plural(picked.size, "window") + " picked", pickedMenu([...picked]));
+    else show((winByH(h) || {}).title, windowMenu(h));
+    return;
+  }
+  const mon = at("[data-mon]", "data-mon") || at("[data-scr]", "data-scr");
+  if (mon != null) { show(monName(+mon), screenMenu(+mon)); return; }
+  show(null, anywhereMenu());
+});
+
 // ------------------------------------------------------------------ interaction
 $("#groups").addEventListener("click", e => {
+  const fv = e.target.closest("[data-fav]");
+  if (fv) { toggleFav(fv.getAttribute("data-fav")); return; }
   const t = e.target.closest("[data-tick]");
   if (t) {
     const id = t.getAttribute("data-tick");
@@ -1430,7 +1745,7 @@ $("#groups").addEventListener("click", e => {
 });
 $("#groups").addEventListener("dblclick", e => {
   const r = e.target.closest("[data-id]");
-  if (r && !e.target.closest("[data-tick]")) run("deploy", { ids: [r.getAttribute("data-id")] });
+  if (r && !e.target.closest("[data-tick],[data-fav]")) run("deploy", { ids: [r.getAttribute("data-id")] });
 });
 $("#groups").addEventListener("mouseover", e => {
   const r = e.target.closest("[data-id]");
@@ -1453,18 +1768,66 @@ $("#selAll").addEventListener("click", () => {
   if (!all) for (const g of S.groups) ticked.add(g.id);
   saveTicks(); renderGroups();
 });
-$("#deleteSel").addEventListener("click", async () => {
-  const ids = [...ticked], n = ids.length;
+$("#deleteSel").addEventListener("click", () => deleteGroups([...ticked]));
+$("#combineSel").addEventListener("click", () => combineGroups([...ticked]));
+async function deleteGroups(ids) {
+  const n = ids.length;
   if (!n) return;
-  const all = n === S.groups.length;
-  const one = n === 1 ? S.groups.find(g => g.id === ids[0]) : null;
+  const all = n === S.groups.length, gs = ids.map(id => S.groups.find(g => g.id === id)).filter(Boolean), favs = gs.filter(g => g.fav).length;
+  const one = n === 1 ? gs[0] : null;
   const title = one ? "Delete " + one.name + "?" : all ? "Delete all " + n + " groups?" : "Delete " + n + " groups?";
-  if (!await confirmBox(title, "The groups go. The windows themselves are not touched.", all && n > 1 ? "Delete all" : "Delete", true)) return;
-  await run("delete", { ids });
-  ticked.clear(); saveTicks();
-  if (view.kind === "group" && ids.includes(view.id)) view = { kind: "live" };
-  render();
-});
+  const text = (one ? "The group goes." : "The groups go.") + " The windows themselves are not touched." + (n > 1 && favs && favs < n ? " " + (favs === 1 ? "The favourite among them stays." : "The " + favs + " favourites among them stay.") : "");
+  if (!(one && one.fav) && !await confirmBox(title, text, all && n > 1 && !favs ? "Delete all" : "Delete", true)) return;
+  try { await run("delete", { ids }); } catch (e) { return; }
+  for (const id of ids) ticked.delete(id);
+  saveTicks(); render();
+}
+function openGroup(id) {
+  const g = groupBy(id);                                 // a screen shown alone stays alone only when the group is on it
+  if (screenZoom != null && g && !g.slots.some(s => s.mon === screenZoom)) screenZoom = null;
+  view = { kind: "group", id }; dpick = null; closePop(); render();
+}
+const groupBy = id => S.groups.find(g => g.id === id);
+function toggleFav(id) { const g = groupBy(id); if (g) run("favourite", { ids: [id], on: !g.fav }).catch(() => {}); }
+
+// Asks for a name. null: cancelled.
+function askName(title, text, value, ok) {
+  return new Promise(res => {
+    const v = document.createElement("div");
+    v.className = "veil";
+    v.innerHTML = '<div class="modal"><div class="dtitle" style="font-size:22px">' + esc(title) + '</div><p style="margin-bottom:14px">' + esc(text) + '</p><input class="min" maxlength="60" autocomplete="off" spellcheck="false" placeholder="Name of the group">' +
+      '<div class="row2"><button class="btn ghost" data-a="0">Cancel</button><button class="btn primary" data-a="1">' + esc(ok) + '</button></div></div>';
+    const inp = v.querySelector("input"); inp.value = value || "";
+    const end = x => { v.remove(); res(x); };
+    const go = () => { const n = inp.value.trim(); if (n) end(n); else inp.focus(); };
+    v.addEventListener("mousedown", e => { if (e.target === v) end(null); });
+    v.addEventListener("click", e => { const a = e.target.getAttribute("data-a"); if (a === "0") end(null); if (a === "1") go(); });
+    v.addEventListener("keydown", e => { if (e.key === "Enter" && e.target === inp) { e.preventDefault(); go(); } if (e.key === "Escape") { e.stopPropagation(); end(null); } });
+    document.body.appendChild(v); inp.focus(); inp.select();
+  });
+}
+
+// ------------------------------------------------------------------ combining groups
+// A window two groups both have: the same open window, Claude session or ChatGPT chat.
+const sameSlot = (a, b) => (!!a.h && a.h === b.h && !a.other && !b.other) || (!!a.sessionId && a.sessionId === b.sessionId) || (!!a.key && a.key === b.key && /^gpt_/.test(a.key));
+const shares = (a, b) => a.slots.filter(s => b.slots.some(t => sameSlot(s, t))).length;
+async function combineGroups(ids) {
+  const gs = ids.map(groupBy).filter(Boolean);
+  if (gs.length < 2) { toast("Pick two or more groups to combine.", true); return; }
+  // The one that stays: a favourite, else one of your own before one kept from a snap layout.
+  const into = gs.find(g => g.fav) || gs.find(g => !g.snap) || gs[0];
+  const all = []; for (const g of [into].concat(gs.filter(g => g !== into))) for (const s of g.slots) if (!all.some(t => sameSlot(s, t))) all.push(s);
+  const twice = gs.reduce((n, g) => n + g.slots.length, 0) - all.length, favs = gs.filter(g => g.fav);
+  const name = await askName("Combine " + (gs.length > 3 ? gs.length + " groups" : andAll(gs.map(g => g.name))),
+    plural(all.length, "window") + " in one group" + (twice ? ", " + twice + " of them in more than one now" : "") + ". Nothing on your screens moves, and Undo brings the separate groups back." +
+    (favs.length ? " " + andAll(favs.map(g => g.name)) + (favs.length === 1 ? " is a favourite" : " are favourites") + ": this changes " + (favs.length === 1 ? "it." : "them.") : ""), into.name, "Combine");
+  if (name === null) return;
+  try {
+    const j = await run("combine", { ids: gs.map(g => g.id), name, force: favs.length > 0 });
+    for (const id of ids) ticked.delete(id);
+    saveTicks(); openGroup(j.id);
+  } catch (e) { }
+}
 
 $("#filter").addEventListener("click", e => {
   const b = e.target.closest("button"); if (!b) return;
@@ -1476,7 +1839,7 @@ $("#filter").addEventListener("click", e => {
 // only changes what is on top. (Bring working to front, under the map, does it again.)
 function setFilter(f) {
   const was = filter;
-  filter = f; localStorage.setItem("wg.filter", filter); render();
+  filter = f; shown = null; keepTalk(); localStorage.setItem("wg.filter", filter); render();
   if (f === "working" && was !== "working") bringWorking(true);
 }
 function workingRanked() {
@@ -1818,7 +2181,7 @@ $("#sres").addEventListener("click", e => {
   const gb = e.target.closest("[data-sgrp]"); if (gb) { groupFromSearch(gb.getAttribute("data-sfor"), gb.getAttribute("data-sgrp")); return; }
   const sb = e.target.closest("[data-ssnap]"); if (sb) { groupFromSearch(sb.getAttribute("data-ssnap")); return; }
   const o = e.target.closest("[data-sopen]");
-  if (o) { toast(/^gpt_/.test(o.getAttribute("data-sopen")) ? "Opening it in a new ChatGPT window. Hands off the keyboard until it is there." : OPENING); run("openSession", { key: o.getAttribute("data-sopen"), cli: o.getAttribute("data-scli"), title: o.getAttribute("data-stitle") }).catch(() => {}); return; }
+  if (o) { openClosed({ key: o.getAttribute("data-sopen"), cli: o.getAttribute("data-scli"), title: o.getAttribute("data-stitle") }); return; }
   const r = e.target.closest("[data-sh]"); if (r) frontFromSearch(r.getAttribute("data-sh"));
 });
 $("#search").addEventListener("input", e => {
@@ -1873,55 +2236,161 @@ document.addEventListener("keydown", e => {
   e.preventDefault(); doUndo();
 });
 
-// ------------------------------------------------------------------ tell Brinback what to do
-// A sentence in the box at the top: Claude turns it into Brinback's own actions and they are done
-// straight away, as one step in History, so Undo puts all of it back. Closing windows is the one
-// thing nothing can undo: that asks first.
-function cmdShow(html) { const o = $("#cmdOut"); o.innerHTML = html; o.classList.toggle("show", !!html); }
-async function cmdSend() {
-  const inp = $("#cmdIn"), say = inp.value.trim();
-  if (!say || cmdBusy) return;
-  cmdBusy = true; $("#cmd").classList.add("busy");
-  cmdShow('<div class="done wait">Claude is on it \u2026</div><div class="orgnote">' + esc(say) + '</div>');
-  try {
-    const j = await act("command", { say });
-    cmdResult(j, say);
-  } catch (e) { cmdShow('<div class="done warn">' + esc(e.message) + '</div>'); }
-  finally { cmdBusy = false; $("#cmd").classList.remove("busy"); load(); }
+// ------------------------------------------------------------------ shown on the map
+// What was asked for in the box at the top ("show me everything about the website"): those windows
+// lit up where they are, on every screen, the rest faded. A view - no window is touched.
+let shown = null;                   // { about, hs: Set of handles, closed: sessions that are not open }
+const shownWins = () => shown ? [...shown.hs].map(winByH).filter(Boolean) : [];
+// The words left in the search box would hide what is asked for in the other one.
+function noSearch() { $("#search").value = ""; query = ""; sSel = 0; sData = null; sClaude = null; }
+function showEverything() { shown = null; filter = "all"; localStorage.setItem("wg.filter", filter); noSearch(); }
+function setShown(s) {
+  noSearch();
+  shown = { about: s.about || s.query || "what you asked for", hs: new Set((s.windows || []).map(String)), closed: s.closed || [] };
+  view = { kind: "live" }; screenZoom = null; dpick = null; picked.clear();
 }
-function cmdResult(j, say) {
-  if (j.problem) {
-    cmdShow('<div class="done warn">' + esc(j.problem) + '</div>' + (j.signIn ? '<div class="orgnote">Run this once in a terminal, sign in, then try again:<code>' + esc(j.command || "") + '</code></div>' : ''));
-    return;
+// Windows that closed meanwhile go; a session on the list that was opened joins the windows.
+function freshenShown() {
+  if (!shown) return;
+  const low = x => String(x || "").trim().toLowerCase();
+  shown.closed = shown.closed.filter(c => { const w = S.windows.find(w => low(w.title) === low(c.title) && !shown.hs.has(w.h)); if (w) shown.hs.add(w.h); return !w; });
+  for (const h of [...shown.hs]) if (!winByH(h)) shown.hs.delete(h);
+  if (!shown.hs.size && !shown.closed.length) shown = null;
+}
+function renderShow() {
+  const el = $("#showbar"), live = !!shown && view.kind === "live"; el.classList.toggle("show", live); $("#canvas").classList.toggle("showing", live);
+  if (!shown) return;
+  const ws = shownWins(), up = ws.filter(w => !w.min), n = ws.length, scr = new Set(up.map(w => w.mon)).size;
+  setHTML(el, '<span class="sn">Showing <b>' + esc(shown.about) + '</b> &middot; ' + (n ? plural(n, "window") + (up.length ? ' on ' + plural(scr, "screen") : '') + (n > up.length ? ' &middot; ' + (n - up.length) + ' minimized' : '') : 'no open window') +
+    (shown.closed.length ? ' &middot; ' + shown.closed.length + ' not open, listed below' : '') + '</span>' +
+    (n ? '<button class="btn" data-show="front">Bring to front</button>' : '') + (n > 1 && !isMac() ? '<button class="btn" data-show="side">' + (n > 4 ? 'First 4 side by side' : 'Side by side') + '</button>' : '') +
+    (n ? '<button class="btn" data-show="group">Save as group</button>' : '') + '<button class="btn ghost" data-show="x" title="Show everything again (Esc)">Show everything</button>');
+}
+$("#showbar").addEventListener("click", e => {
+  const b = e.target.closest("[data-show]"); if (!b || !shown) return;
+  const c = b.dataset.show, handles = shownWins().map(w => w.h);
+  if (c === "x") { showEverything(); keepTalk(); render(); }
+  if (c === "front") quiet(run("frontSubject", { handles, about: shown.about }));
+  if (c === "side") quiet(run("sideBySide", { handles, about: shown.about }));
+  if (c === "group") saveAs(handles, shown.about.slice(0, 40));
+});
+
+// ------------------------------------------------------------------ tell Brinback what to do
+// A conversation in the box at the top. Claude turns each sentence into Brinback's own actions and
+// they are done straight away, as one step in History, so Undo puts all of it back. It is told
+// what was said before, what the map shows and what is picked, so "combine those two" works.
+// Two things wait for a yes: closing windows, which nothing can undo, and changing a favourite.
+let talk = [];                      // { at, said, wait | problem | ask | confirm | did, lines, group, undo: its steps in History }
+try {
+  const kept = JSON.parse(sessionStorage.getItem("wg.talk") || "null");
+  if (kept) { talk = kept.talk.filter(t => !t.wait); if (kept.shown) shown = { about: kept.shown.about, closed: kept.shown.closed, hs: new Set(kept.shown.hs) }; }
+} catch (e) { }
+function keepTalk() { try { sessionStorage.setItem("wg.talk", JSON.stringify({ talk: talk.slice(-12), shown: shown && { about: shown.about, closed: shown.closed, hs: [...shown.hs] } })); } catch (e) { } }
+const TRY = ["Show me all sessions about the website", "Combine the two groups on Left", "Put these side by side on the main screen", "Make Research a favourite"];
+const list = xs => xs && xs.length ? '<ul>' + xs.map(t => '<li>' + esc(t) + '</li>').join("") + '</ul>' : '';
+function turnHTML(t, last) {
+  const btn = (c, label, cls) => '<button class="btn ' + (cls || "") + '" data-c="' + c + '">' + esc(label) + '</button>';
+  let a = "", bs = "";
+  if (t.wait) a = '<div class="done wait">Claude is on it \u2026</div>';
+  else if (t.problem) a = '<div class="done warn">' + esc(t.problem) + '</div>' + (t.command ? '<div class="orgnote">Run this once in a terminal, sign in, then try again:<code>' + esc(t.command) + '</code></div>' : '');
+  else if (t.ask) a = '<div class="done">' + esc(t.ask) + '</div>';
+  else if (t.confirm) {
+    const cl = t.closing || [], fv = t.favs || [], ch = t.changes || [], bad = cl.length || ch.some(c => c.danger);
+    a = (cl.length ? '<div class="done warn">Close ' + plural(cl.length, "window") + '? This cannot be undone.</div>' + list(cl) : '') +
+        (fv.length ? '<div class="done warn">' + esc(fv.join(", ")) + (fv.length === 1 ? ' is a favourite' : ' are favourites') + '. Do this?</div>' : ch.length ? '<div class="done warn">It will also do this:</div>' : '') + list(ch.map(c => c.text));
+    if (last) bs = btn("no", "Cancel", "ghost") + btn("yes", cl.length && !ch.length ? "Close " + (cl.length === 1 ? "it" : "them") : ch.length === 1 && ch[0].danger && !cl.length ? "Delete it" : "Yes, do it", bad ? "danger" : "primary");
+  } else {
+    a = '<div class="done">' + esc(t.did || "Done.") + '</div>' + list(t.lines);
+    if (last) bs = (t.group && groupBy(t.group) ? btn("group", "Show " + groupBy(t.group).name) : '') + (Array.isArray(t.undo) && t.undo.length ? btn("undo", "Undo all of it") : '');
   }
-  if (j.ask) { cmdShow('<div class="done">' + esc(j.ask) + '</div><div class="orgnote">Nothing was changed. Say it again with that.</div>'); $("#cmdIn").focus(); return; }
-  if (j.confirm) {
-    cmdShow('<div class="done warn">Close ' + plural(j.closing.length, "window") + '? This cannot be undone.</div><ul>' + j.closing.map(t => '<li>' + esc(t) + '</li>').join("") + '</ul>' +
-      (j.done ? '<div class="orgnote">' + esc(j.done) + '</div>' : '') +
-      '<div class="row2"><button class="btn ghost" data-c="no">Cancel</button><button class="btn danger" data-c="yes" data-id="' + esc(j.confirm) + '">Close them</button></div>');
-    return;
+  return '<div class="turn"><div class="said">' + esc(t.said) + '</div>' + a + (bs ? '<div class="row2">' + bs + '</div>' : '') + '</div>';
+}
+function renderTalk(end) {
+  const o = $("#cmdOut"), log = o.querySelector(".log"), was = log ? log.scrollTop : 0, stuck = !log || log.scrollHeight - log.scrollTop - log.clientHeight < 30;
+  o.innerHTML = (talk.length ? '<div class="log">' + talk.map((t, i) => turnHTML(t, i === talk.length - 1)).join("") + '</div><div class="foot"><span>Go on from here, or</span><button class="cap" data-c="new">Start over</button></div>'
+    : '<div class="orgnote">Say it in your own words. It goes on from what was said before, and from what is picked or shown.</div>' + TRY.map(t => '<button class="try" data-try="' + esc(t) + '">' + esc(t) + '</button>').join(""));
+  const now = o.querySelector(".log"); if (now) now.scrollTop = end || stuck ? now.scrollHeight : was;
+  $("#cmdIn").placeholder = talk.length ? "Go on, or say something new  ( . )" : "Tell Brinback what to do  ( . )";
+}
+const talkOpen = on => { $("#cmdOut").classList.toggle("show", on); };
+// What Claude is told came of a sentence.
+function cameOf(t) {
+  if (t.ask) return "asked: " + t.ask;
+  if (t.problem) return "could not do it: " + t.problem;
+  if (t.confirm) return "asked for a yes first; not done";
+  return (t.did || "Done.") + (t.lines && t.lines.length ? " (" + t.lines.join(" ") + ")" : "");
+}
+async function cmdSend(text) {
+  const inp = $("#cmdIn"), say = (text || inp.value).trim();
+  if (!say || cmdBusy || !S || !S.ask) return;
+  // A yes or a no to the question on screen is that button, not a new request.
+  if ((talk[talk.length - 1] || {}).confirm) {
+    const w = say.toLowerCase().replace(/[.,!?\s]+/g, " ").trim();
+    const c = /^(yes|yep|yeah|ok|okay|sure|do it|go ahead|yes please|(yes|ok|okay) do (it|that)|ja|ja bitte|mach es|mach das|ja mach (es|das))$/.test(w) ? "yes" : /^(no|nope|no thanks|cancel|stop|leave it|nein|nein danke|abbrechen)$/.test(w) ? "no" : null;
+    const b = c && $('#cmdOut [data-c="' + c + '"]');
+    if (b) { inp.value = ""; b.click(); return; }
   }
-  if (!j.said) { cmdShow('<div class="done">Nothing to do.</div>'); return; }
-  $("#cmdIn").value = "";
-  cmdShow('<div class="done">' + esc(j.done || "Done.") + '</div>' + (j.said.length ? '<ul>' + j.said.map(t => '<li>' + esc(t) + '</li>').join("") + '</ul>' : '') +
-    '<div class="row2"><button class="btn ghost" data-c="close">OK</button>' + (j.undo ? '<button class="btn" data-c="undo">Undo all of it</button>' : '') + '</div>');
+  const halfHour = Date.now() - 18e5;                    // older than that is another conversation
+  const turns = talk.filter(t => t.at > halfHour && !t.wait).slice(-6).map(t => ({ said: t.said, did: cameOf(t) }));
+  const turn = { at: Date.now(), said: say, wait: true };
+  talk.push(turn); if (talk.length > 12) talk = talk.slice(-12);
+  cmdBusy = true; $("#cmd").classList.add("busy"); inp.value = ""; talkOpen(true); renderTalk(true);
+  const did = talk.slice().reverse().find(t => Array.isArray(t.undo) && t.undo.length);      // its steps go back together, when that is what "undo that" means
+  const body = { say, turns, undo: did ? did.undo : [], shown: shown ? [...shown.hs] : [], shownClosed: shown ? shown.closed.map(c => c.key || c.cli).filter(Boolean) : [], about: shown ? shown.about : null,
+    picked: view.kind === "detected" && dpick ? [...dpick] : [...picked], ticked: [...ticked], group: view.kind === "group" ? [view.id] : [], screen: screenZoom != null ? monName(screenZoom) : null };
+  try { cmdResult(turn, await act("command", body)); }
+  catch (e) { turn.wait = false; turn.problem = e.message; }
+  finally { cmdBusy = false; $("#cmd").classList.remove("busy"); if (turn.problem && !inp.value) inp.value = say; await load(); keepTalk(); render(); renderTalk(true); }
+}
+function cmdResult(t, j) {
+  t.wait = false; t.confirm = null;
+  if (j.problem) { t.problem = j.problem; t.command = j.signIn ? j.command : null; return; }
+  if (j.ask) { t.ask = j.ask; return; }
+  if (j.confirm) { t.confirm = j.confirm; t.closing = j.closing; t.favs = j.favourites; t.changes = j.changes; return; }
+  t.lines = j.said || []; t.undo = j.undoIds || null; t.group = j.group;
+  t.did = j.failed ? (t.undo || t.lines.length > 1 ? "Not all of it worked:" : "That did not work:") : j.done || (j.said ? "Done." : "Nothing to do.");
+  if (j.showAll) {
+    shown = null;
+    if (!j.openGroup) { showEverything(); view = { kind: "live" }; screenZoom = null; dpick = null; }
+  }
+  if (j.show) setShown(j.show);
+  if (j.openGroup) { screenZoom = null; dpick = null; view = { kind: "group", id: j.openGroup }; }
 }
 $("#cmdIn").addEventListener("keydown", e => {
   if (e.key === "Enter") { e.preventDefault(); cmdSend(); }
-  if (e.key === "Escape") { cmdShow(""); e.target.blur(); }
+  if (e.key === "Escape") { talkOpen(false); e.target.blur(); e.stopPropagation(); }
 });
+$("#cmdIn").addEventListener("focus", () => { talkOpen(true); renderTalk(true); });      // open first: what is hidden cannot be scrolled
+$("#cmdOut").addEventListener("mousedown", e => { if (!e.target.closest("code,li,.done,.said")) e.preventDefault(); });      // the box keeps the keyboard
 $("#cmdOut").addEventListener("click", async e => {
-  const b = e.target.closest("[data-c]"); if (!b) return;
+  const tr = e.target.closest("[data-try]"); if (tr) { $("#cmdIn").value = tr.dataset.try; $("#cmdIn").focus(); return; }
+  const b = e.target.closest("[data-c]"), t = talk[talk.length - 1]; if (!b || cmdBusy) return;
   const c = b.dataset.c;
-  if (c === "close" || c === "no") { cmdShow(""); return; }
-  if (c === "undo") { cmdShow(""); doUndo(); return; }
-  if (c === "yes") {
-    b.disabled = true;
-    try { const j = await act("commandRun", { id: b.dataset.id }); cmdResult(j); } catch (err) { cmdShow('<div class="done warn">' + esc(err.message) + '</div>'); }
-    load();
+  if (c === "new") { talk = []; shown = null; keepTalk(); render(); renderTalk(); $("#cmdIn").focus(); return; }
+  if (!t) return;
+  if (c === "no") { t.confirm = null; t.did = "Left as it is."; t.lines = []; }
+  if (c === "undo") {
+    const ids = t.undo; b.disabled = true;
+    try { const j = await act("undo", { ids }); t.undo = null; t.lines = []; t.did = "Undone."; toast(j.message); }
+    catch (err) {
+      if (err.status === 409) { t.undo = null; t.did = err.message; t.lines = []; }
+      else if (!err.kept) toast(err.message, true);                                          // not put back: it can still be
+    }
+    await load();
   }
+  if (c === "group" && t.group) { talkOpen(false); openGroup(t.group); return; }
+  if (c === "yes") {
+    cmdBusy = true; b.disabled = true;
+    try { cmdResult(t, await act("commandRun", { id: t.confirm })); } catch (err) { t.confirm = null; t.problem = err.message; }
+    cmdBusy = false; await load();
+  }
+  keepTalk(); render(); renderTalk(true);
 });
-document.addEventListener("mousedown", e => { if (!cmdBusy && !e.target.closest("#cmd")) cmdShow(""); });
+$("#cmdMic").addEventListener("click", () => { $("#cmdIn").focus(); setTimeout(() => quiet(run("dictate", {}, true)), 80); });
+document.addEventListener("mousedown", e => {
+  if (cmdBusy || e.target.closest("#cmd")) return;
+  talkOpen(false); if (document.activeElement === $("#cmdIn")) $("#cmdIn").blur();
+}, true);
 document.addEventListener("keydown", e => {
   if (e.key !== "." || e.ctrlKey || e.altKey || e.metaKey) return;
   if (document.querySelector(".veil") || /INPUT|SELECT|TEXTAREA/.test((document.activeElement || {}).tagName || "")) return;
@@ -2244,9 +2713,16 @@ $("#canvas").addEventListener("dblclick", e => {
 
 // A Claude session takes a few seconds: it opens in the main window, moves out, and what was there comes back.
 const OPENING = "Opening it in its own window. Claude's main window shows it for a moment first - hands off the keyboard until it is there.";
+// A session that is not open, from the search or from what is shown on the map.
+function openClosed(c) {
+  if (!c) return;
+  toast(/^gpt_/.test(c.key || "") ? "Opening it in a new ChatGPT window. Hands off the keyboard until it is there." : OPENING);
+  quiet(run("openSession", { key: c.key, cli: c.cli, title: c.title }));
+}
 function openSlot(gr, index) {
   const s = gr.slots[index];
   if (s && s.kind === "claude") toast(OPENING);
+  else if (s && s.chat) toast("Opening it in a new ChatGPT window. Hands off the keyboard until it is there.");
   run("openSlot", { id: gr.id, index }).catch(() => {});
 }
 
@@ -2254,11 +2730,13 @@ function openSlot(gr, index) {
 function openWhat(s) {
   if (s.kind === "claude") return s.inMain ? "Move this session from Claude's main window to a window of its own" : "Open this session in a window of its own";
   if (s.kind === "browser") return "Open this browser window again" + (s.tabs ? " with its " + plural(s.tabs, "tab") : " with the tabs the browser noted down last");
+  if (s.chat) return s.onDisk ? "Open this chat in a ChatGPT window of its own" : "Put a new ChatGPT window in its place. ChatGPT keeps this chat online, so pick it in the sidebar there";
   return "Start " + (s.process || "its program") + (/^chatgpt$/i.test(s.process || "") ? " - it opens on the chat it showed last" : "");
 }
 function openLabel(s) {
   if (s.kind === "claude") return s.inMain ? "Give it its own window" : "Open it in its own window";
   if (s.kind === "browser") return s.tabs ? "Open it with its " + plural(s.tabs, "tab") : "Open it with its tabs";
+  if (s.chat) return s.onDisk ? "Open this chat in its own window" : "Open a ChatGPT window for it";
   return "Start " + (s.process || "it");
 }
 
@@ -2270,7 +2748,7 @@ function openReplace(index, rect) {
   const cands = winsInScope().filter(w => !used.has(w.h));
   pop = document.createElement("div");
   pop.className = "pop";
-  pop.innerHTML = '<div class="ph"><div class="cap">' + (slot.inMain ? "In Claude's main window" : "Not open") + '</div><div style="margin-top:8px;font-weight:500">' + esc(slot.title) +
+  pop.innerHTML = '<div class="ph"><div class="cap">' + (slot.inMain ? "In Claude's main window" : slot.other ? "Shows " + esc(slot.other) : "Not open") + '</div><div style="margin-top:8px;font-weight:500">' + esc(slot.other ? slot.savedTitle || slot.title : slot.title) +
     '</div>' + (slot.kind ? '<button class="btn primary" data-openslot="' + index + '" style="margin-top:10px;width:100%" title="' + esc(openWhat(slot)) + '">' + esc(openLabel(slot)) + '</button>' : '') +
     '<div class="meta" style="margin-top:10px">Or put another open window in its place:</div></div>' +
     (cands.length ? cands.map(w => '<div class="pi" data-h="' + w.h + '"><span>' + esc(w.title) + '</span><span class="meta">' + esc(monName(w.mon)) + '</span></div>').join("")
@@ -2282,9 +2760,31 @@ function openReplace(index, rect) {
     if (e.target.closest("[data-openslot]")) { closePop(); openSlot(gr, index); return; }
     const it = e.target.closest("[data-h]"); if (!it) return;
     closePop();
-    run("replace", { id: gr.id, index, handle: it.getAttribute("data-h") });
+    quiet(run("replace", { id: gr.id, index, handle: it.getAttribute("data-h") }));
   });
   document.body.appendChild(pop);
+}
+
+async function saveGroup(name, handles) {
+  const saved = j => { toast(j.message); picked.clear(); dpick = null; view = { kind: "group", id: j.id }; };
+  try {
+    saved(await act("save", { name, handles })); await load();
+  } catch (err) {
+    if (err.status !== 409) { toast(err.message, true); return; }
+    const other = freeName(name);
+    const pick = await choiceBox(name + " already exists",
+      "Save these as a new group next to it, or replace what " + name + " holds with these windows?",
+      [{ label: "Replace " + name, value: "replace", cls: "danger" }, { label: "Save as " + other, value: "new", cls: "primary" }]);
+    try {
+      if (pick === "new") saved(await run("save", { name: other, handles }));
+      if (pick === "replace") saved(await run("save", { name, handles, replace: true }));
+    } catch (e) { return; }
+    render();
+  }
+}
+async function saveAs(handles, suggested) {
+  const name = await askName("Save " + plural(handles.length, "window") + " as a group", "Where they are now becomes their place. Nothing moves.", freeName(suggested), "Save");
+  if (name !== null) await saveGroup(name, handles);
 }
 
 $("#detail").addEventListener("click", async e => {
@@ -2294,6 +2794,8 @@ $("#detail").addEventListener("click", async e => {
   if (id === "clearPicked") { picked.clear(); render(); }
   const os = e.target.closest("[data-openslot]");
   if (os && gr) { openSlot(gr, +os.getAttribute("data-openslot")); return; }
+  const fv = e.target.closest("[data-fav]"); if (fv) { toggleFav(fv.getAttribute("data-fav")); return; }
+  const to = e.target.closest("[data-topen]"); if (to && shown) { openClosed(shown.closed[+to.getAttribute("data-topen")]); return; }
   const fl = e.target.closest("[data-filter]");
   if (fl) { setFilter(fl.getAttribute("data-filter")); return; }
   if (id === "frontWorking") { bringWorking(false); return; }
@@ -2318,20 +2820,7 @@ $("#detail").addEventListener("click", async e => {
   if (id === "savePicked" || id === "saveDetected") {
     const name = ($("#newName") && $("#newName").value.trim()) || "";
     if (!name) { toast("Give the group a name first.", true); if ($("#newName")) $("#newName").focus(); return; }
-    const handles = id === "savePicked" ? [...picked] : [...(dpick || [])];
-    const saved = j => { toast(j.message); picked.clear(); dpick = null; view = { kind: "group", id: j.id }; };
-    try {
-      saved(await act("save", { name, handles })); await load();
-    } catch (err) {
-      if (err.status !== 409) { toast(err.message, true); return; }
-      const other = freeName(name);
-      const pick = await choiceBox(name + " already exists",
-        "Save these as a new group next to it, or replace what " + name + " holds with these windows?",
-        [{ label: "Replace " + name, value: "replace", cls: "danger" }, { label: "Save as " + other, value: "new", cls: "primary" }]);
-      if (pick === "new") saved(await run("save", { name: other, handles }));
-      if (pick === "replace") saved(await run("save", { name, handles, replace: true }));
-      render();
-    }
+    await saveGroup(name, id === "savePicked" ? [...picked] : [...(dpick || [])]);
   }
   if (id === "resetPick") { const d = curDetected(); dpick = d ? new Set(d.handles) : null; render(); }
   const und = e.target.closest("[data-undpick]");
@@ -2345,15 +2834,15 @@ $("#detail").addEventListener("click", async e => {
   if (id === "frontGroup") run("front", { id: gr.id });
   if (id === "minGroup") run("minimize", { id: gr.id });
   if (id === "showGroup") run("overlay", { id: gr.id });
-  if (id === "updateGroup") run("update", { id: gr.id });
-  if (e.target.closest("#swGroupAuto")) run("auto", { id: gr.id, on: !gr.auto });
-  if (id === "deleteGroup" && await confirmBox("Delete " + gr.name + "?", "The group goes. The windows themselves are not touched.", "Delete", true)) {
-    await run("delete", { id: gr.id }); ticked.delete(gr.id); view = { kind: "live" }; render();
-  }
+  if (id === "updateGroup") quiet(run("update", { id: gr.id }));
+  if (e.target.closest("#swGroupAuto")) quiet(run("auto", { id: gr.id, on: !gr.auto }));
+  if (id === "deleteGroup") { deleteGroups([gr.id]); return; }
+  const cw = e.target.closest("[data-combine]"); if (cw) { combineGroups([gr.id, cw.getAttribute("data-combine")]); return; }
+  if (e.target.closest("[data-addextra]")) { run("addToGroup", { id: gr.id, handles: gr.extra, force: true }).catch(() => {}); return; }
   const rm = e.target.closest("[data-remove]");
   if (rm) {
     const i = +rm.getAttribute("data-remove");
-    if (await confirmBox("Remove from " + gr.name + "?", gr.slots[i].title, "Remove", true)) run("removeSlot", { id: gr.id, index: i });
+    if (await confirmBox("Remove from " + gr.name + "?", gr.slots[i].title, "Remove", true)) quiet(run("removeSlot", { id: gr.id, index: i }));
   }
 });
 
@@ -2363,7 +2852,7 @@ $("#detail").addEventListener("change", e => {
     return;
   }
   const s = e.target.closest("[data-replace]");
-  if (s && s.value && view.kind === "group") run("replace", { id: view.id, index: +s.getAttribute("data-replace"), handle: s.value });
+  if (s && s.value && view.kind === "group") quiet(run("replace", { id: view.id, index: +s.getAttribute("data-replace"), handle: s.value }));
 });
 
 $("#detail").addEventListener("keydown", e => {
@@ -2377,7 +2866,7 @@ $("#detail").addEventListener("focusout", e => {
   if (e.target.id !== "renameIn" || view.kind !== "group") return;
   const gr = S.groups.find(x => x.id === view.id);
   const v = e.target.value.trim();
-  if (gr && v && v !== gr.name) run("rename", { id: gr.id, name: v });
+  if (gr && v && v !== gr.name) quiet(run("rename", { id: gr.id, name: v }));
 });
 
 window.addEventListener("resize", () => { if (S) renderStage(); });

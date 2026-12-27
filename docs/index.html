@@ -324,6 +324,8 @@
           <li><b>Arrange</b>Two to four windows, or a grid, in one click.</li>
           <li><b>Deploy several at once</b>Tick groups and put them all back together, or pick one from the tray.</li>
           <li><b>Update positions</b>Moved a group around and like it better? Keep it.</li>
+          <li><b>Combine</b>Two groups that are really one? Tick them, or right-click. A window in both is in it once.</li>
+          <li><b>Favourites</b>Star a group and nothing changes or deletes it but you, and Brinback asks first.</li>
         </ul></div>
         <div class="fcol rv d2"><h3>The map</h3><ul>
           <li><b>Every screen, to scale</b>Where each one really sits, with every group on it as a tab, front to back.</li>
@@ -332,9 +334,10 @@
           <li><b>One screen alone</b>Click a screen name, or use the arrow keys between screens.</li>
           <li><b>Show on screen</b>Draws a group&rsquo;s places on your real monitors for six seconds.</li>
           <li><b>Bring to front, minimize</b>A group buried under another comes up without moving.</li>
+          <li><b>Right-click anything</b>A group, a window, a screen, an empty place: each has its own menu.</li>
         </ul></div>
         <div class="fcol rv d3"><h3>Back after anything</h3><ul>
-          <li><b>Auto-restore</b>A window that belongs to a group goes into its place when it opens. Once, then it is yours.</li>
+          <li><b>Auto-restore</b>After a restart your windows go back to where they were. One you open or move yourself is never touched.</li>
           <li><b>Open what is missing</b>A Claude session in Claude, a Chrome, Edge or Brave window with the tabs it had, any app by its program.</li>
           <li><b>Or replace it</b>Put another open window in that place.</li>
           <li><b>Stack all on main</b>A fresh start when a driver update or a new dock moved your screens.</li>
@@ -344,11 +347,12 @@
         <div class="fcol rv d1"><h3>Search</h3><ul>
           <li><b>By name or by topic</b>Window names, and what was said in Claude sessions, as you type.</li>
           <li><b>Closed sessions too</b>Every Claude conversation on the computer, open or not. A click opens it.</li>
+          <li><b>ChatGPT as well</b>Sessions of the ChatGPT app, and the chat each of its windows shows.</li>
           <li><b>Bring the whole group</b>A result in a group comes up with the rest of its group, framed in green.</li>
           <li><b>Everything on a subject</b>All results to the front, or four side by side to work in.</li>
         </ul></div>
         <div class="fcol rv d2"><h3>With Claude</h3><ul>
-          <li><b>Tell it what to do</b>Deploy, move, minimize, rename, delete, save, in a sentence. One Undo puts it back.</li>
+          <li><b>Talk to it</b>&ldquo;Show me everything about the website.&rdquo; &ldquo;Combine these.&rdquo; It goes on from what was said. One Undo puts a change back.</li>
           <li><b>Organize sessions</b>Groups your sessions by what they are about, two to four per screen. You see the plan first.</li>
           <li><b>Your own areas</b>&ldquo;Client work on the left screens, the website on Main.&rdquo; Kept for next time.</li>
           <li><b>Working sessions</b>A pulsing dot where Claude is in a turn or a background agent runs.</li>
@@ -505,7 +509,7 @@
   const useScreens = [{ name: "Left", x: 0, y: 8, w: 31, h: 56 }, { name: "Main", x: 33, y: 4, w: 38, h: 76 }, { name: "Right", x: 73, y: 8, w: 27, h: 56 }, { name: "Laptop", x: 40, y: 85, w: 24, h: 15 }];
   const U = [
     { k: "Developers", h: "One group per project. Switch in one click.", p: "Editor, terminal and the page on localhost go together. So do the docs, the pull request and the AI that helps you.",
-      li: ["<b>Deploy a project</b> and its editor, terminal and browser snap back where you had them.", "<b>After a reboot</b> each window goes into its place as it opens. Nothing to drag.", "<b>Bring to front</b> a group that is buried under another, without moving anything."],
+      li: ["<b>Deploy a project</b> and its editor, terminal and browser snap back where you had them.", "<b>After a reboot</b> the windows that come back go to where they were. Nothing to drag.", "<b>Bring to front</b> a group that is buried under another, without moving anything."],
       wins: [at("a", 1, [0, 0, .62, 1], "shop - VS Code", "code", "code"), at("b", 1, [.62, 0, .38, .5], "localhost:3000", "web"), at("c", 1, [.62, .5, .38, .5], "npm run dev", "term", "code"),
              at("d", 0, H2L, "Docs - Edge", "web"), at("e", 0, H2R, "Pull request #42", "web"), at("f", 2, [0, 0, 1, .55], "Claude Code", "ai", "chat"), at("g", 2, [0, .55, 1, .45], "Postman", "chat")] },
     { k: "Trading & analysis", h: "Six screens of charts, back after every update.", p: "A driver update or a new dock throws every chart onto one screen. Brinback puts each back on its screen, at its size.",
@@ -521,7 +525,7 @@
       wins: [at("a", 1, [0, 0, .5, 1], "Draft.docx - Word", "note"), at("b", 1, [.5, 0, .5, 1], "Sources - Chrome (12 tabs)", "web"),
              at("c", 0, [0, 0, 1, 1], "Notes - Notion", "note"), at("d", 2, [0, 0, 1, .5], "Paper.pdf", "note"), at("e", 2, [0, .5, 1, .5], "Old window", "web", "", { miss: true })] },
     { k: "Support & ops", h: "Your shift, laid out the same every day.", p: "Queues, inbox and dashboards where your eyes expect them, and a call window you can bring up and send away.",
-      li: ["<b>Minimize a group</b> when the call ends, <b>bring it to front</b> when the next starts.", "<b>Auto-restore</b> puts the inbox back in its place whenever Outlook starts.", "<b>Undo</b> the last step with <kbd>Ctrl</kbd>+<kbd>Z</kbd> if a click went wrong."],
+      li: ["<b>Minimize a group</b> when the call ends, <b>bring it to front</b> when the next starts.", "<b>After a reboot</b> the inbox goes back to its place when Outlook starts.", "<b>Undo</b> the last step with <kbd>Ctrl</kbd>+<kbd>Z</kbd> if a click went wrong."],
       wins: [at("a", 1, [0, 0, .5, 1], "Tickets", "chart", "chat"), at("b", 1, [.5, 0, .5, 1], "Inbox - Outlook", "web"), at("c", 0, [0, 0, 1, .5], "Status dashboard", "chart", "chart"), at("d", 0, [0, .5, 1, .5], "Teams", "chat"),
              at("e", 2, [0, 0, 1, 1], "Runbook - Notion", "note"), at("f", 3, [0, 0, 1, 1], "Zoom", "media")] },
     { k: "Streaming & video", h: "Every panel where it was when you went live.", p: "OBS, chat, the editor, the music. Arrange them once, keep them as a group, and they are back for the next stream.",

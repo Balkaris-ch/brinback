@@ -9,7 +9,7 @@
 //   Claude       the Claude desktop app's session pop-outs, so a window is remembered by session
 //   Store        groups.json in ~/Library/Application Support/Brinback
 //   Layouts      matches a saved group to the windows open now, finds layouts on each screen
-//   AutoRestore  puts a group's windows back in place as they open
+//   AutoRestore  puts a group's windows back when they come back by themselves
 //   Server       a loopback-only HTTP server for the interface, which a WKWebView window shows
 //   Updater      asks GitHub for the latest release; Update pulls the source and rebuilds here
 //   App          the menu bar item, the window, start at login
@@ -30,7 +30,7 @@ import Network
 import ServiceManagement
 import WebKit
 
-let appVersion = "1.9.7"                 // must match the release tag (v + this): the updater compares them
+let appVersion = "1.10.0"                 // must match the release tag (v + this): the updater compares them
 let uiTitle = "Brinback"
 
 // MARK: - the desktop
@@ -569,12 +569,14 @@ enum Layouts {
 
 // MARK: - auto-restore
 
-// When a window that belongs to a group appears - after a restart, or when its app reopens it -
-// it is put in its slot, once. Windows that were already open when Brinback started are
-// left where they are; moving a window afterwards is never fought.
+// When an app starts again and brings back several windows at once, those of a group are put in
+// their slots, once. A window the person opens stays where it opens, windows that were already
+// open when Brinback started are left where they are, and moving one afterwards is never fought.
 enum AutoRestore {
     static var seen = Set<UInt32>()
     static var pending: [UInt32: Date] = [:]
+    struct Coming { var from: Date; var last: Date; var ids: Set<UInt32> }      // an app that only just started, and what came with it
+    static var coming: [String: Coming] = [:]
     static var started = false
     static let queue = DispatchQueue(label: "wg.autorestore")
 
@@ -593,11 +595,26 @@ enum AutoRestore {
         let mons = Desk.monitors()
         let wins = Desk.list(mons)
         let now = Date()
-        for w in wins where !seen.contains(w.id) { seen.insert(w.id); pending[w.id] = now }
-        let live = Set(wins.map { $0.id })
-        seen = seen.intersection(live)
+        for (app, all) in Dictionary(grouping: wins, by: { $0.process }) {
+            let news = all.filter { !seen.contains($0.id) }
+            if news.isEmpty { continue }
+            var c = coming[app]
+            if c == nil || now.timeIntervalSince(c!.last) > 4 || now.timeIntervalSince(c!.from) > 180 {
+                // None of its windows from before is there, and the app has only just started.
+                let since = NSRunningApplication(processIdentifier: all[0].pid)?.launchDate ?? Date.distantPast
+                c = news.count == all.count && now.timeIntervalSince(since) < 180 ? Coming(from: now, last: now, ids: []) : nil
+            }
+            for w in news { seen.insert(w.id); if c != nil { pending[w.id] = now; c!.ids.insert(w.id) } }
+            c?.last = now
+            coming[app] = c
+        }
+        // Windows on another Space, and those of a hidden app, are not in the list and come back into it
+        // later: they stay known. A window's id is not used again while the Mac is on.
         // The owning app positions a new window itself, and titles often arrive late: wait.
-        let due = pending.filter { now.timeIntervalSince($0.value) >= 2.5 }.map { $0.key }
+        // One window alone is one the person opened; another may follow it, so that takes a moment.
+        let waited = pending.filter { now.timeIntervalSince($0.value) >= 2.5 }.map { $0.key }
+        let due = waited.filter { id in coming.values.contains { $0.ids.count > 1 && $0.ids.contains(id) } }
+        for id in waited where !due.contains(id) && now.timeIntervalSince(pending[id]!) > 5 { pending[id] = nil }
         guard !due.isEmpty else { return }
         for id in due { pending[id] = nil }
         Store.gate.lock()
@@ -1102,7 +1119,7 @@ enum Api {
             Store.gate.lock(); defer { Store.gate.unlock() }
             guard let g = Store.find(s(b, "id")) else { return fail(404, "No such group.") }
             g.auto = bool(b, "on"); Store.save()
-            return ok(g.name + (g.auto ? " will put itself back when its windows open." : " only moves when you deploy it."))
+            return ok(g.name + (g.auto ? " will put itself back when its app starts again." : " only moves when you deploy it."))
 
         case "replace":
             // Another open window takes a slot. The slot keeps its place and size.
@@ -1199,7 +1216,7 @@ enum Api {
             if key == "autoRestore" {
                 Store.gate.lock(); Store.d.autoRestore = on; Store.save(); Store.gate.unlock()
                 App.shared?.refreshMenu()
-                return ok(on ? "Groups will put themselves back as their windows open." : "Auto-restore is off. Deploy groups by hand.")
+                return ok(on ? "Windows that come back when their app starts again go to their group. One you open yourself is never moved." : "Auto-restore is off. Deploy groups by hand.")
             }
             if key == "startWithWindows" {
                 if let err = Startup.set(on) { return fail(500, "Could not change Open at Login: \(err)") }

@@ -10,7 +10,7 @@ A small tray app for Windows - and a menu bar app for the Mac - for people who w
 windows and several screens. It sees how your windows are arranged on each screen, saves a set of
 them as a named group - which windows, where, how big, which one is on top - and puts the whole
 set back with one click.
-When the app that owns them restarts, the windows go back into their groups by themselves.
+When the PC or the app that owns them starts again, the windows go back to where they were.
 
 It knows the [Claude desktop app](https://claude.ai/download): session windows are remembered
 by their session, so a group still finds them after a session is renamed. It works with any
@@ -107,8 +107,7 @@ other app's windows too.
 - **Everything on a subject at once.** *Bring all to front* (or Shift+Enter) puts every result on
   top where it is, the best match on top, each with the green frame. *Side by side* puts up to
   four of them next to each other on the screen most of them are on - a view to work in, not a
-  group: *Keep snap groups* leaves it alone, and Deploy or Bring to front of a group puts its
-  windows back. *Ask Claude* (or Ctrl+Enter) picks the sessions by what they are about rather
+  group: *Keep snap groups* leaves it alone, and Deploy of a group puts its windows back. *Ask Claude* (or Ctrl+Enter) picks the sessions by what they are about rather
   than by the words, so a session on the checkout page turns up for "the shop" - or say it in
   Organize sessions: "show me everything about the website". Claude is sent what you typed, one
   line per open session as below, how often the words you typed come up in each, and the closed
@@ -138,14 +137,31 @@ other app's windows too.
   short excerpts, not the conversations - and runs with no tools. A name alone says too little
   ("Fix it" can be about anything), so this is what lets it tell what each session is about. Without Claude
   Code the box is not there and the areas still work by hand. Windows only for now.
-- **Tell it what to do.** The box at the top (or press `.`) takes a sentence - "put the website
-  sessions side by side on Main", "delete the groups on Top left", "minimize everything about
-  invoices", "move the deck group to the right and call it Pitch". Claude turns it into Brinback's
-  own actions and they are done at once: deploy, bring to front, minimize, move, arrange, save,
-  add to or take out of a group, rename, delete, save or put back a layout, undo. All of it is one
-  step in History, so one Undo puts it back. Closing windows cannot be undone, so that asks first.
-  Claude is sent the sentence, your screens, your groups, the open windows' names and, for Claude
-  sessions, the short excerpts described under Organize - through Claude Code and your own sign-in.
+- **Talk to it.** The box at the top (or press `.`) takes a sentence, and then the next one: it is
+  a conversation. "Show me everything about the website" lights those sessions up on the map, on
+  every screen, and lets the rest go quiet - nothing on your desktop moves. "Without the invoices
+  one", "combine these into one group", "make it a favourite", "put them side by side on Main" then
+  go on from what is shown, from what you picked or ticked, or from what was said before. Claude
+  turns each sentence into Brinback's own actions and they are done at once: show, combine,
+  favourite, open, deploy, bring to front, minimize, move, arrange, save, add to or take out of a
+  group, rename, delete, save or put back a layout, undo. What one sentence changed is one step in
+  History, so one Undo puts it back. Closing windows cannot be undone, and a favourite is not
+  changed just like that, so those ask first. The microphone in the box starts Windows voice typing.
+  Claude is sent the sentence, the last few before it, your screens, your groups, the open windows'
+  names and, for Claude sessions, the short excerpts described under Organize, plus the sessions
+  that are not open where your words come up most - through Claude Code and your own sign-in.
+- **Combine groups.** Two groups that are really one: tick them and press *Combine*, or right-click
+  one and choose *Combine with*. A window that is in both is in the new one once; nothing moves
+  until you deploy it. A group that shares windows with another on its screen says so when you open
+  it, with a button that makes them one.
+- **Favourites.** Star a group and only you can change it. Organize, the snap group keeper,
+  putting back an older step and deleting several groups at once all leave it alone. Changing or
+  deleting it yourself asks first, and Undo right after takes back exactly that change. Favourites
+  are listed on top, and kept in a second file
+  (%APPDATA%/Brinback/favourites.json): if the groups file is ever lost or damaged, they come back.
+- **Right-click anything.** A group, a window, several picked windows, a place whose window is not
+  open, a found layout, a screen, the empty map: each has its own menu with what can be done with
+  it - bring to front, move to another screen, add to a group, swap, combine, rename, close.
 - **See which sessions are working.** A session where Claude is in the middle of a turn, or where a
   workflow or agent it started in the background is still running, gets a pulsing dot - on the map, in the list, and on its group's tab and row. The *Working* filter shows
   those sessions together with the rest of their group, and brings them to the front on your screens,
@@ -168,16 +184,21 @@ other app's windows too.
   them - the quick answer to two groups stacked on one screen - or minimize them all.
   Double-click any window on the map to bring just that one to the front.
   Windows drops a snap group once its windows are minimized one by one, so when *Bring to front*
-  restores a minimized layout it forms the snap group again, the way Deploy does.
-- **Auto-restore.** When a window that belongs to a group opens - after a reboot, or when you
-  reopen the app - it is put in its slot. It happens once, when the window appears; moving it
-  afterwards is never fought.
+  restores a minimized layout it forms the snap group again, the way Deploy does - unless you
+  moved one of its windows elsewhere: that one stays there.
+- **Auto-restore.** After a reboot, or when Claude, ChatGPT or a browser starts again with all it
+  had open, the windows of your groups go back to where they were, snapped as before. A window you
+  open yourself stays where it opens, also while the others are still coming back: only what was
+  open before is put back. One you moved stays where you put it, after the next restart too. Only
+  *Deploy* pulls a group together.
 - **Shows it on your screens.** *Show on screen* draws a group's slots on the real monitors
   with the window names, for six seconds.
 - **Handles what is missing.** A window that is not open is drawn dashed. *Open* opens it
-  again and the window goes into its place: a Claude session in a window of its own, a Chrome,
-  Edge or Brave window with the tabs it had, any other app by its program (the ChatGPT app opens on the chat it
-  showed last). The tabs come from the browser's own session files, which Brinback only reads.
+  again and the window goes into its place: a Claude session in a window of its own, a ChatGPT
+  session in a new ChatGPT window, a Chrome, Edge or Brave window with the tabs it had, any other
+  app by its program. The tabs come from the browser's own session files, which Brinback only reads.
+  A group remembers which ChatGPT chat was in each place: when that window shows another chat now,
+  the place says which, and you can open the right one or keep the new one.
   Or *replace* it: put any other open window in that place; the slot keeps its position and size.
 - **Update positions.** Rearranged a group and like it better? *Update positions*.
 - **Keeps itself up to date.** When a newer release is out, *Update available* shows in the
@@ -268,6 +289,9 @@ What is different on a Mac:
 - **No snap groups.** Windows' Snap Layouts form groups the taskbar knows about; macOS keeps
   nothing of the kind, even with its own window tiling. A Mac group is put back at its exact
   positions and sizes, which on a Mac is all there is.
+- **Auto-restore** puts the windows of an app that starts again with two or more of them into
+  their places in the group, also one you had moved since: where a window was last is not kept on
+  a Mac. A window that comes back alone stays where it opens.
 - Lives in the **menu bar** (four tiles, one lit), and opens its window from there.
 - *Open at login* instead of *Start with Windows*.
 - Groups are kept in `~/Library/Application Support/Brinback/groups.json` (carried over from
@@ -286,8 +310,9 @@ What is different on a Mac:
   typeface from Google Fonts (with no connection it falls back to Segoe UI), and the app asks
   GitHub's public API for the latest release (see [Updates](#updates)).
 - It reads window titles and positions, and the Claude desktop app's `session-popouts.json`
-  (session id and title only). It moves windows only when you deploy, or when auto-restore
-  puts a newly opened window into its saved place.
+  (session id and title only). It moves windows only when you ask it to, or when auto-restore
+  puts back what comes back after a restart. Where the windows of your groups were last, and
+  which of them were open, is kept in %APPDATA%/Brinback/places.json.
 
 ## How it works
 
