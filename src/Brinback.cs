@@ -53,7 +53,7 @@ namespace Brinback
     // compares it with the tag of the latest release.
     static class AppInfo
     {
-        public const string Version = "1.10.1";
+        public const string Version = "1.10.2";
         public const string Repo = "Balkaris-ch/brinback";
     }
 
@@ -227,7 +227,7 @@ namespace Brinback
                     {
                         var dd = new N.DISPLAY_DEVICE(); dd.cb = Marshal.SizeOf(typeof(N.DISPLAY_DEVICE));
                         bool ok = m.Dev != "" && N.EnumDisplayDevices(m.Dev, 0, ref dd, 1);          // 1: the name of the device itself
-                        ids[m.Dev] = ok ? (dd.DeviceID ?? "").Replace(';', '_').Replace('|', '_') : "";
+                        ids[m.Dev] = ok ? (dd.DeviceID ?? "").Replace(';', '_').Replace('|', '_').Replace('>', '_') : "";
                     }
                 }
                 foreach (var m in ms) { string id; m.Dev = ids.TryGetValue(m.Dev, out id) ? id : ""; }
@@ -4439,7 +4439,7 @@ namespace Brinback
         // Snap groups the user deleted after they were kept: not kept again unless they change.
         public List<string> Dismissed = new List<string>();
         public Rules Rules = new Rules();
-        public List<string> Devs = new List<string>();      // every screen there has been here, by its id: see Follow
+        public List<string> Devs = new List<string>();      // every screen there has been here, by its id, and those that were on with it: see Follow
     }
 
     static class Store
@@ -4621,7 +4621,8 @@ namespace Brinback
         // Slot.Scr, six parts with ; between: where the slot was saved, the screen then, its id - and where
         // that is now, the screen it is on now, that one's id. What it was saved as stays, so a screen that
         // changes for an hour and changes back leaves no trace.
-        class Mark { public int[] At, Scr, Now, On; public string Id, OnId; }
+        // A seventh part, With, when that is only a guess: see Guess.
+        class Mark { public int[] At, Scr, Now, On; public string Id, OnId, With; }
 
         static bool fresh;                 // something is not written yet: the groups were just loaded, or a slot says another screen
 
@@ -4636,13 +4637,13 @@ namespace Brinback
         static Mark Read(string scr)
         {
             var p = (scr ?? "").Split(';');
-            if (p.Length != 6) return null;
-            var k = new Mark { At = Ints(p[0]), Scr = Ints(p[1]), Id = p[2], Now = Ints(p[3]), On = Ints(p[4]), OnId = p[5] };
+            if (p.Length != 6 && p.Length != 7) return null;
+            var k = new Mark { At = Ints(p[0]), Scr = Ints(p[1]), Id = p[2], Now = Ints(p[3]), On = Ints(p[4]), OnId = p[5], With = p.Length == 7 ? p[6] : null };
             return k.At == null || k.Scr == null || k.Now == null || k.On == null || k.Scr[2] <= 0 || k.Scr[3] <= 0 ? null : k;
         }
 
         static string Say(int[] r) { return string.Join(",", r); }
-        static string Say(Mark k) { return Say(k.At) + ";" + Say(k.Scr) + ";" + k.Id + ";" + Say(k.Now) + ";" + Say(k.On) + ";" + k.OnId; }
+        static string Say(Mark k) { return Say(k.At) + ";" + Say(k.Scr) + ";" + k.Id + ";" + Say(k.Now) + ";" + Say(k.On) + ";" + k.OnId + (k.With == null ? "" : ";" + k.With); }
         static int[] Of(Slot s) { return new[] { s.X, s.Y, s.W, s.H }; }
         static int[] Of(Mon m) { return new[] { m.X, m.Y, m.W, m.H }; }
 
@@ -4668,14 +4669,24 @@ namespace Brinback
         // The screen a slot belongs to, or null when it is not there: then the slot stays as it is.
         static Mon Find(Mark k, List<Mon> mons)
         {
-            var m = k.Id == "" ? null : mons.FirstOrDefault(x => x.Dev == k.Id);
-            if (m == null && k.OnId != "") m = mons.FirstOrDefault(x => x.Dev == k.OnId);
+            var own = new[] { k.Id }.Concat(k.OnId.Split('>')).Where(d => d != "").ToList();
+            var m = own.Select(d => mons.FirstOrDefault(x => x.Dev == d)).FirstOrDefault(x => x != null);
             if (m != null) return m;
-            // Gone, and one that was never here before is in its place: a new screen, or another cable. One
-            // that is known has places of its own - the slot waits for its screen to be on again.
-            var seen = Store.D.Devs ?? new List<string>();
-            return mons.Where(x => k.OnId == "" || x.Dev == "" || !seen.Contains(x.Dev)).Where(x => Alike(Of(x), k.On) >= 0.5)
+            // Gone, and one that never was on together with it is in its place: a new screen, or another cable. One
+            // that was has places of its own - the slot waits for its screen to be on again.
+            var seen = new HashSet<string>((Store.D.Devs ?? new List<string>()).Select(d => d.Split('>')).Where(d => own.Contains(d[0])).SelectMany(d => d));
+            return mons.Where(x => own.Count == 0 || x.Dev == "" || !seen.Contains(x.Dev)).Where(x => Alike(Of(x), k.On) >= 0.5)
                        .OrderByDescending(x => Alike(Of(x), k.On)).FirstOrDefault();
+        }
+
+        // The screens that stood in for a slot's own, the first one first: when a later one goes, it is back on that.
+        static string Onto(Mark k, Mon m)
+        {
+            if (m.Dev == "" || m.Dev == k.Id) return m.Dev == "" ? k.OnId : k.Id;
+            var l = k.OnId.Split('>').Where(d => d != "" && d != k.Id).ToList(); int i = l.IndexOf(m.Dev);
+            if (i >= 0) l.RemoveRange(i + 1, l.Count - i - 1); else l.Add(m.Dev);
+            if (l.Count > 5) l.RemoveAt(4);
+            return string.Join(">", l);
         }
 
         // How far a full screen of windows is off its screen: together they are as large as it, but hang over
@@ -4686,20 +4697,21 @@ namespace Brinback
             if (rs.Count == 0 || m == null || m.WW <= 0 || m.WH <= 0) return false;
             int l = rs.Min(r => r[0]), t = rs.Min(r => r[1]), w = rs.Max(r => r[0] + r[2]) - l, h = rs.Max(r => r[1] + r[3]) - t;
             if (w < m.WW * 0.97 || w > m.WW * 1.04 || h < m.WH * 0.97 || h > m.WH * 1.04) return false;
-            dx = m.WX + (m.WW - w) / 2 - l; dy = m.WY - t;
+            if (l + 7 < m.WX - 12 || l + w - 7 > m.WX + m.WW + 12) dx = m.WX + (m.WW - w) / 2 - l;
+            if (t < m.WY - 12 || t + h - 7 > m.WY + m.WH + 12) dy = m.WY - t;
             if (Math.Abs(dx) <= 20) dx = 0;
             if (Math.Abs(dy) <= 12) dy = 0;
             return dx != 0 || dy != 0;
         }
 
-        static Mon On(int[] r, List<Mon> mons)
+        static Mon On(int[] r, List<Mon> mons, double part = 0.3)
         {
             int i = Desk.MonitorOf(r[0] + 7, r[1], Math.Max(1, r[2] - 14), Math.Max(1, r[3] - 7), mons);
             var m = mons.FirstOrDefault(x => x.Index == i);
             if (m == null) return null;
             // Mostly off every screen: its own is not on.
             double w = Math.Min(r[0] + r[2], m.X + m.W) - Math.Max(r[0], m.X), h = Math.Min(r[1] + r[3], m.Y + m.H) - Math.Max(r[1], m.Y);
-            return w > 0 && h > 0 && w * h >= 0.3 * r[2] * r[3] ? m : null;
+            return w > 0 && h > 0 && w * h >= part * r[2] * r[3] ? m : null;
         }
 
         // Up to 1.10.0 a slot did not say which screen it was saved on.
@@ -4716,30 +4728,50 @@ namespace Brinback
         }
 
         // Slots that are new, or were given another place, are on the screens as they are now.
-        public static void Stamp(List<Group> groups, List<Mon> mons)
+        public static void Stamp(List<Group> groups, List<Mon> mons, string with = null)
         {
             foreach (var s in groups.SelectMany(g => g.Slots))
             {
                 var k = Read(s.Scr);
                 if (k != null && k.Now.SequenceEqual(Of(s))) continue;
                 var m = On(Of(s), mons);
-                s.Scr = m == null ? null : Say(new Mark { At = Of(s), Scr = Of(m), Id = m.Dev, Now = Of(s), On = Of(m), OnId = m.Dev });
+                s.Scr = m == null ? null : Say(new Mark { At = Of(s), Scr = Of(m), Id = m.Dev, Now = Of(s), On = Of(m), OnId = m.Dev, With = s.Scr == null ? with : null });
             }
+        }
+
+        // A slot from before 1.10.1 does not say its screen, and that one may be off now, with another in its
+        // place. So while any of them is on no screen, the others' is a guess and they stay where they are:
+        // until all are on one, or the same screens are on and theirs has moved. Returns the screens on now, or
+        // null when it is no guess.
+        static string Guess(List<Group> groups, List<Mon> mons)
+        {
+            string on = string.Join(">", mons.Select(m => m.Dev).OrderBy(d => d, StringComparer.Ordinal));
+            var old = groups.SelectMany(g => g.Slots).Select(s => new { S = s, K = Read(s.Scr) }).Where(o => o.S.Scr == null || o.K != null && o.K.With != null).ToList();
+            bool guess = old.Any(o => On(Of(o.S), mons, 0.6) == null);
+            foreach (var o in old.Where(o => o.K != null))
+            {
+                if (!guess || o.K.With != on) { o.S.Scr = null; continue; }
+                var m = o.K.Id == "" ? null : mons.FirstOrDefault(x => x.Dev == o.K.Id);
+                if (m == null || m.W != o.K.Scr[2] || m.H != o.K.Scr[3] || Of(m).SequenceEqual(o.K.Scr)) continue;
+                o.K.With = null; o.S.Scr = Say(o.K);
+            }
+            return guess ? on : null;
         }
 
         // Every slot to where its screen is now. Returns how many went along.
         public static int Go(List<Group> groups, List<Mon> mons)
         {
             if (mons.Count == 0) return 0;
+            string guess = Guess(groups, mons);
             int n = groups.Sum(g => Straighten(g, mons));
-            Stamp(groups, mons);
+            Stamp(groups, mons, guess);
             foreach (var s in groups.SelectMany(g => g.Slots))
             {
-                var k = Read(s.Scr); if (k == null) continue;
+                var k = Read(s.Scr); if (k == null || k.With != null) continue;
                 var m = Find(k, mons); if (m == null) continue;
                 var to = Map(k.At, k.Scr, m);
                 if (!to.SequenceEqual(k.Now)) { s.X = to[0]; s.Y = to[1]; s.W = to[2]; s.H = to[3]; n++; }
-                k.Now = to; k.On = Of(m); k.OnId = m.Dev;
+                k.Now = to; k.On = Of(m); k.OnId = Onto(k, m);
                 string say = Say(k); if (say != s.Scr) { s.Scr = say; fresh = true; }
             }
             return n;
@@ -4763,11 +4795,18 @@ namespace Brinback
                 if (Store.Blocked) return;
                 int n = Go(Store.D.Groups, mons);
                 if (Store.D.Devs == null) Store.D.Devs = new List<string>();
-                var news = mons.Select(m => m.Dev).Where(d => d != "" && !Store.D.Devs.Contains(d)).ToList();
-                Store.D.Devs.AddRange(news);
+                // Each screen's id, and after it those that were on together with it.
+                bool news = false; var on = mons.Select(m => m.Dev).Where(d => d != "").ToList();
+                foreach (var d in on)
+                {
+                    int i = Store.D.Devs.FindIndex(x => x == d || x.StartsWith(d + ">", StringComparison.Ordinal)); string was = i < 0 ? d : Store.D.Devs[i];
+                    string all = string.Join(">", was.Split('>').Union(on));
+                    if (i < 0) Store.D.Devs.Add(all); else Store.D.Devs[i] = all;
+                    if (i < 0 || all != was) news = true;
+                }
                 if (Store.D.Devs.Count > 60) Store.D.Devs.RemoveRange(0, Store.D.Devs.Count - 60);
                 Went(n);
-                if (n == 0 && news.Count == 0 && !fresh) return;
+                if (n == 0 && !news && !fresh) return;
                 fresh = false;
                 Store.SaveQuiet();
             }
@@ -5608,7 +5647,16 @@ namespace Brinback
                             Snapper.CloseSnapAssist();
                             string why;
                             if (SnapGroups.Form(members.Select(p => p.Value).ToList(), members.Select(p => SnapGroups.Rel(SlotOf(p.Key), m)).ToList(), m, out why))
-                                foreach (var p in members) done.Add(p.Value.Handle);
+                            {
+                                // The layout comes with its own widths: a moved divider goes back to where it was.
+                                Thread.Sleep(300);
+                                foreach (var p in members)
+                                {
+                                    var sl = SlotOf(p.Key);
+                                    if (!SnapGroups.InPlace(p.Value.Handle, sl, m) && Layouts.Inside(sl, m)) Desk.Place(p.Value.Handle, sl.X, sl.Y, sl.W, sl.H, false);
+                                    done.Add(p.Value.Handle);
+                                }
+                            }
                             else Log.Write("history: snap group on " + m.Name + " not formed again (" + (why ?? "?") + ") - snapping one by one");
                         }
                     }
@@ -5914,7 +5962,7 @@ namespace Brinback
         }
 
         // On its screen with all four sides, give or take the frame Windows does not show.
-        static bool Inside(Slot s, Mon m)
+        public static bool Inside(Slot s, Mon m)
         {
             return s.X + 7 >= m.WX - 12 && s.Y >= m.WY - 12 && s.X + s.W - 7 <= m.WX + m.WW + 12 && s.Y + s.H - 7 <= m.WY + m.WH + 12;
         }
