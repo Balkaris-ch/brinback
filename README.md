@@ -191,6 +191,9 @@ other app's windows too.
   open yourself stays where it opens, also while the others are still coming back: only what was
   open before is put back. One you moved stays where you put it, after the next restart too. Only
   *Deploy* pulls a group together.
+- **Groups belong to their screen.** When Windows arranges your screens anew - another scaling, a
+  screen dragged in Settings, one more plugged in - the groups, saved layouts and *Undo* go along
+  with the screen they were made on.
 - **Shows it on your screens.** *Show on screen* draws a group's slots on the real monitors
   with the window names, for six seconds.
 - **Handles what is missing.** A window that is not open is drawn dashed. *Open* opens it

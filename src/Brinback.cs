@@ -53,7 +53,7 @@ namespace Brinback
     // compares it with the tag of the latest release.
     static class AppInfo
     {
-        public const string Version = "1.10.0";
+        public const string Version = "1.10.1";
         public const string Repo = "Balkaris-ch/brinback";
     }
 
@@ -66,7 +66,17 @@ namespace Brinback
 
         [StructLayout(LayoutKind.Sequential)] public struct RECT { public int L, T, R, B; }
         [StructLayout(LayoutKind.Sequential)] public struct POINT { public int X, Y; }
-        [StructLayout(LayoutKind.Sequential)] public struct MONITORINFO { public int cbSize; public RECT rcMonitor; public RECT rcWork; public uint dwFlags; }
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)] public struct MONITORINFO { public int cbSize; public RECT rcMonitor; public RECT rcWork; public uint dwFlags; [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string szDevice; }
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        public struct DISPLAY_DEVICE
+        {
+            public int cb;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string DeviceName;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceString;
+            public int StateFlags;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceID;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string DeviceKey;
+        }
         [StructLayout(LayoutKind.Sequential)] public struct WINDOWPLACEMENT { public int length; public int flags; public int showCmd; public POINT ptMin; public POINT ptMax; public RECT rcNormal; }
 
         [DllImport("user32.dll")] public static extern bool EnumWindows(EnumProc cb, IntPtr l);
@@ -86,7 +96,8 @@ namespace Brinback
         [DllImport("user32.dll")] public static extern int GetWindowLong(IntPtr h, int idx);
         [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
         [DllImport("user32.dll")] public static extern bool EnumDisplayMonitors(IntPtr hdc, IntPtr clip, MonProc cb, IntPtr l);
-        [DllImport("user32.dll")] public static extern bool GetMonitorInfo(IntPtr hMon, ref MONITORINFO mi);
+        [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW", CharSet = CharSet.Unicode)] public static extern bool GetMonitorInfo(IntPtr hMon, ref MONITORINFO mi);
+        [DllImport("user32.dll", EntryPoint = "EnumDisplayDevicesW", CharSet = CharSet.Unicode)] public static extern bool EnumDisplayDevices(string device, uint i, ref DISPLAY_DEVICE dd, uint flags);
         [DllImport("user32.dll")] public static extern bool SetProcessDpiAwarenessContext(IntPtr v);
         [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
         [DllImport("dwmapi.dll")] public static extern int DwmGetWindowAttribute(IntPtr h, int attr, out int val, int size);
@@ -164,6 +175,7 @@ namespace Brinback
     {
         public int Index; public int X, Y, W, H; public bool Primary; public string Name;
         public int WX, WY, WW, WH;      // work area: the screen minus the taskbar - what Snap divides
+        public string Dev = "";         // which screen it is, wherever it stands: Windows' own id for it
     }
 
     static class Desk
@@ -187,14 +199,40 @@ namespace Brinback
                 m.X = mi.rcMonitor.L; m.Y = mi.rcMonitor.T;
                 m.W = mi.rcMonitor.R - mi.rcMonitor.L; m.H = mi.rcMonitor.B - mi.rcMonitor.T;
                 m.Primary = (mi.dwFlags & 1) != 0;
+                m.Dev = mi.szDevice ?? "";
                 m.WX = mi.rcWork.L; m.WY = mi.rcWork.T; m.WW = mi.rcWork.R - mi.rcWork.L; m.WH = mi.rcWork.B - mi.rcWork.T;
                 list.Add(m);
                 return true;
             }, IntPtr.Zero);
             list = list.OrderBy(m => m.X).ThenBy(m => m.Y).ToList();
             for (int i = 0; i < list.Count; i++) list[i].Index = i;
+            Ids(list);
             NameThem(list);
             return list;
+        }
+
+        // \\.\DISPLAY1 is a number Windows gives out anew; the id of the monitor on it stays. Asked again when
+        // the screens have changed, and once a minute.
+        static readonly object idGate = new object();
+        static Dictionary<string, string> ids; static string idsFor; static DateTime idsAt;
+        static void Ids(List<Mon> ms)
+        {
+            lock (idGate)
+            {
+                string now = string.Join(" ", ms.Select(m => m.Dev + m.X + "," + m.Y + "," + m.W + "," + m.H));
+                if (ids == null || now != idsFor || Math.Abs((DateTime.UtcNow - idsAt).TotalSeconds) > 60)
+                {
+                    ids = new Dictionary<string, string>(); idsFor = now; idsAt = DateTime.UtcNow;
+                    foreach (var m in ms)
+                    {
+                        var dd = new N.DISPLAY_DEVICE(); dd.cb = Marshal.SizeOf(typeof(N.DISPLAY_DEVICE));
+                        bool ok = m.Dev != "" && N.EnumDisplayDevices(m.Dev, 0, ref dd, 1);          // 1: the name of the device itself
+                        ids[m.Dev] = ok ? (dd.DeviceID ?? "").Replace(';', '_').Replace('|', '_') : "";
+                    }
+                }
+                foreach (var m in ms) { string id; m.Dev = ids.TryGetValue(m.Dev, out id) ? id : ""; }
+                foreach (var twice in ms.Where(m => m.Dev != "").GroupBy(m => m.Dev).Where(g => g.Count() > 1)) foreach (var m in twice) m.Dev = "";
+            }
         }
 
         // "Top left", "Main", "Far right" - names a person uses, worked out from where each screen
@@ -4329,6 +4367,7 @@ namespace Brinback
         [ScriptIgnore] public long Seen;   // the window this slot was saved from, or that showed its chat last: never saved
         public string SessionId; public string Title; public string Process;
         public int X, Y, W, H; public bool Max; public int Z;
+        public string Scr;              // the screen it was saved on, and where that was: see Follow
         public bool Main;               // saved from Claude's main window, not from a session's own
         // A ChatGPT window: the chat in it, and the session's key when it is one kept on this PC.
         public string Chat; public string ChatKey;
@@ -4400,6 +4439,7 @@ namespace Brinback
         // Snap groups the user deleted after they were kept: not kept again unless they change.
         public List<string> Dismissed = new List<string>();
         public Rules Rules = new Rules();
+        public List<string> Devs = new List<string>();      // every screen there has been here, by its id: see Follow
     }
 
     static class Store
@@ -4464,7 +4504,7 @@ namespace Brinback
         {
             lock (Gate)
             {
-                if (!File.Exists(FilePath)) { D = new Data(); Favourites.Heal(); History.Baseline(); Blocked = false; Problem = null; return true; }
+                if (!File.Exists(FilePath)) { D = new Data(); Favourites.Heal(); Follow.Loaded(); History.Baseline(); Blocked = false; Problem = null; return true; }
                 string text;
                 try { text = File.ReadAllText(FilePath, Encoding.UTF8); }
                 catch (Exception e)
@@ -4486,6 +4526,7 @@ namespace Brinback
                     var junk = new HashSet<Group>(D.Groups.Where(g => !g.Org && Topics.OrganizeMade(g)));
                     if (junk.Count > 0) { D.Groups.RemoveAll(junk.Contains); Log.Write("store: " + junk.Count + " group(s) kept from Organize's own layouts removed"); }
                     Favourites.Heal();
+                    Follow.Loaded();
                     History.Baseline();
                 }
                 catch (Exception e)
@@ -4497,6 +4538,7 @@ namespace Brinback
                     Log.Write("store: groups.json is not valid (" + e.Message + ") - kept as " + Path.GetFileName(aside));
                     D = new Data();
                     Favourites.Heal();
+                    Follow.Loaded();
                     History.Baseline();
                 }
                 Blocked = false; Problem = null;
@@ -4526,6 +4568,7 @@ namespace Brinback
                 if (Blocked) { Log.Write("store: not saved - groups.json could not be read yet"); return false; }
                 Directory.CreateDirectory(Dir);
                 Backup();
+                try { var mons = Desk.Monitors(); if (mons.Count > 0) Follow.Stamp(D.Groups, mons); } catch (Exception e) { Log.Write("screens: " + e.Message); }
                 string json = new JavaScriptSerializer().Serialize(D);
                 string tmp = FilePath + ".tmp";
                 File.WriteAllText(tmp, json, new UTF8Encoding(false));
@@ -4567,6 +4610,211 @@ namespace Brinback
         public static string NewId()
         {
             return Guid.NewGuid().ToString("N").Substring(0, 10);
+        }
+    }
+
+    // Where a group's windows go is kept in desktop coordinates, and those shift when Windows arranges the
+    // screens anew: another scaling, a screen dragged in Settings, one more plugged in. So every slot also
+    // says which screen it was saved on and where that was then, and goes along when it is somewhere else.
+    static class Follow
+    {
+        // Slot.Scr, six parts with ; between: where the slot was saved, the screen then, its id - and where
+        // that is now, the screen it is on now, that one's id. What it was saved as stays, so a screen that
+        // changes for an hour and changes back leaves no trace.
+        class Mark { public int[] At, Scr, Now, On; public string Id, OnId; }
+
+        static bool fresh;                 // something is not written yet: the groups were just loaded, or a slot says another screen
+
+        static int[] Ints(string s)
+        {
+            var p = s.Split(','); var r = new int[4];
+            if (p.Length != 4) return null;
+            for (int i = 0; i < 4; i++) if (!int.TryParse(p[i], out r[i])) return null;
+            return r;
+        }
+
+        static Mark Read(string scr)
+        {
+            var p = (scr ?? "").Split(';');
+            if (p.Length != 6) return null;
+            var k = new Mark { At = Ints(p[0]), Scr = Ints(p[1]), Id = p[2], Now = Ints(p[3]), On = Ints(p[4]), OnId = p[5] };
+            return k.At == null || k.Scr == null || k.Now == null || k.On == null || k.Scr[2] <= 0 || k.Scr[3] <= 0 ? null : k;
+        }
+
+        static string Say(int[] r) { return string.Join(",", r); }
+        static string Say(Mark k) { return Say(k.At) + ";" + Say(k.Scr) + ";" + k.Id + ";" + Say(k.Now) + ";" + Say(k.On) + ";" + k.OnId; }
+        static int[] Of(Slot s) { return new[] { s.X, s.Y, s.W, s.H }; }
+        static int[] Of(Mon m) { return new[] { m.X, m.Y, m.W, m.H }; }
+
+        // How much two rectangles are the same one: 1 is all of it.
+        static double Alike(int[] a, int[] b)
+        {
+            double w = Math.Min(a[0] + a[2], b[0] + b[2]) - Math.Max(a[0], b[0]), h = Math.Min(a[1] + a[3], b[1] + b[3]) - Math.Max(a[1], b[1]);
+            if (w <= 0 || h <= 0) return 0;
+            return w * h / ((double)a[2] * a[3] + (double)b[2] * b[3] - w * h);
+        }
+
+        // The same place on the screen where that is now.
+        static int[] Map(int[] at, int[] scr, Mon m)
+        {
+            if (scr[2] == m.W && scr[3] == m.H) return new[] { at[0] + m.X - scr[0], at[1] + m.Y - scr[1], at[2], at[3] };
+            var s = new Slot { X = at[0], Y = at[1], W = at[2], H = at[3] };
+            var a = new Mon { X = scr[0], Y = scr[1], W = scr[2], H = scr[3], WX = scr[0] + m.WX - m.X, WY = scr[1] + m.WY - m.Y,
+                WW = Math.Max(1, scr[2] - m.W + m.WW), WH = Math.Max(1, scr[3] - m.H + m.WH) };
+            Layouts.MapTo(s, a, m);
+            return Of(s);
+        }
+
+        // The screen a slot belongs to, or null when it is not there: then the slot stays as it is.
+        static Mon Find(Mark k, List<Mon> mons)
+        {
+            var m = k.Id == "" ? null : mons.FirstOrDefault(x => x.Dev == k.Id);
+            if (m == null && k.OnId != "") m = mons.FirstOrDefault(x => x.Dev == k.OnId);
+            if (m != null) return m;
+            // Gone, and one that was never here before is in its place: a new screen, or another cable. One
+            // that is known has places of its own - the slot waits for its screen to be on again.
+            var seen = Store.D.Devs ?? new List<string>();
+            return mons.Where(x => k.OnId == "" || x.Dev == "" || !seen.Contains(x.Dev)).Where(x => Alike(Of(x), k.On) >= 0.5)
+                       .OrderByDescending(x => Alike(Of(x), k.On)).FirstOrDefault();
+        }
+
+        // How far a full screen of windows is off its screen: together they are as large as it, but hang over
+        // one side and leave a gap at the other. That is a screen that moved after they were saved.
+        static bool Off(List<int[]> rs, Mon m, out int dx, out int dy)
+        {
+            dx = dy = 0;
+            if (rs.Count == 0 || m == null || m.WW <= 0 || m.WH <= 0) return false;
+            int l = rs.Min(r => r[0]), t = rs.Min(r => r[1]), w = rs.Max(r => r[0] + r[2]) - l, h = rs.Max(r => r[1] + r[3]) - t;
+            if (w < m.WW * 0.97 || w > m.WW * 1.04 || h < m.WH * 0.97 || h > m.WH * 1.04) return false;
+            dx = m.WX + (m.WW - w) / 2 - l; dy = m.WY - t;
+            if (Math.Abs(dx) <= 20) dx = 0;
+            if (Math.Abs(dy) <= 12) dy = 0;
+            return dx != 0 || dy != 0;
+        }
+
+        static Mon On(int[] r, List<Mon> mons)
+        {
+            int i = Desk.MonitorOf(r[0] + 7, r[1], Math.Max(1, r[2] - 14), Math.Max(1, r[3] - 7), mons);
+            var m = mons.FirstOrDefault(x => x.Index == i);
+            if (m == null) return null;
+            // Mostly off every screen: its own is not on.
+            double w = Math.Min(r[0] + r[2], m.X + m.W) - Math.Max(r[0], m.X), h = Math.Min(r[1] + r[3], m.Y + m.H) - Math.Max(r[1], m.Y);
+            return w > 0 && h > 0 && w * h >= 0.3 * r[2] * r[3] ? m : null;
+        }
+
+        // Up to 1.10.0 a slot did not say which screen it was saved on.
+        static int Straighten(Group g, List<Mon> mons)
+        {
+            int n = 0;
+            foreach (var set in g.Slots.Where(s => s.Scr == null && !s.Max).GroupBy(s => On(Of(s), mons)).Where(x => x.Key != null).ToList())
+            {
+                int dx, dy;
+                if (!Off(set.Select(Of).ToList(), set.Key, out dx, out dy)) continue;
+                foreach (var s in set) { s.X += dx; s.Y += dy; n++; }
+            }
+            return n;
+        }
+
+        // Slots that are new, or were given another place, are on the screens as they are now.
+        public static void Stamp(List<Group> groups, List<Mon> mons)
+        {
+            foreach (var s in groups.SelectMany(g => g.Slots))
+            {
+                var k = Read(s.Scr);
+                if (k != null && k.Now.SequenceEqual(Of(s))) continue;
+                var m = On(Of(s), mons);
+                s.Scr = m == null ? null : Say(new Mark { At = Of(s), Scr = Of(m), Id = m.Dev, Now = Of(s), On = Of(m), OnId = m.Dev });
+            }
+        }
+
+        // Every slot to where its screen is now. Returns how many went along.
+        public static int Go(List<Group> groups, List<Mon> mons)
+        {
+            if (mons.Count == 0) return 0;
+            int n = groups.Sum(g => Straighten(g, mons));
+            Stamp(groups, mons);
+            foreach (var s in groups.SelectMany(g => g.Slots))
+            {
+                var k = Read(s.Scr); if (k == null) continue;
+                var m = Find(k, mons); if (m == null) continue;
+                var to = Map(k.At, k.Scr, m);
+                if (!to.SequenceEqual(k.Now)) { s.X = to[0]; s.Y = to[1]; s.W = to[2]; s.H = to[3]; n++; }
+                k.Now = to; k.On = Of(m); k.OnId = m.Dev;
+                string say = Say(k); if (say != s.Scr) { s.Scr = say; fresh = true; }
+            }
+            return n;
+        }
+
+        // The groups were just read, under the store's lock. Written with the first tick.
+        public static void Loaded()
+        {
+            try { Went(Go(Store.D.Groups, Desk.Monitors())); fresh = true; } catch (Exception e) { Log.Write("screens: " + e.Message); }
+        }
+
+        static void Went(int n) { if (n > 0) Log.Write("screens: moved since they were saved - " + n + " place(s) in groups went along"); }
+
+        // Called by the timer and before an action.
+        public static void Tick()
+        {
+            var mons = Desk.Monitors();
+            if (mons.Count == 0) return;
+            lock (Store.Gate)
+            {
+                if (Store.Blocked) return;
+                int n = Go(Store.D.Groups, mons);
+                if (Store.D.Devs == null) Store.D.Devs = new List<string>();
+                var news = mons.Select(m => m.Dev).Where(d => d != "" && !Store.D.Devs.Contains(d)).ToList();
+                Store.D.Devs.AddRange(news);
+                if (Store.D.Devs.Count > 60) Store.D.Devs.RemoveRange(0, Store.D.Devs.Count - 60);
+                Went(n);
+                if (n == 0 && news.Count == 0 && !fresh) return;
+                fresh = false;
+                Store.SaveQuiet();
+            }
+        }
+
+        // ---- the notes History keeps, and saved layouts: every window at one moment, and the screens then
+
+        public static string Screens(List<Mon> mons) { return string.Join("|", mons.Select(m => Say(Of(m)) + ";" + m.Dev)); }
+
+        public static List<Shot> Shots(List<Shot> wins, string screens)
+        {
+            try { return Shots(wins, screens, Desk.Monitors()); }
+            catch (Exception e) { Log.Write("screens: " + e.Message); return wins; }
+        }
+
+        static List<Shot> Shots(List<Shot> wins, string screens, List<Mon> mons)
+        {
+            if (mons.Count == 0) return wins;
+            var res = wins.Select(w => w.Copy()).ToList();
+            Func<Shot, int[]> of = s => new[] { s.X, s.Y, s.W, s.H };
+            if (screens == null)
+            {
+                // Up to 1.10.0: told by the windows that were snapped, which fill their screen together.
+                foreach (var set in res.Where(s => !s.Min).GroupBy(s => On(of(s), mons)).Where(x => x.Key != null).ToList())
+                {
+                    int dx, dy;
+                    if (!Off(set.Where(s => s.Snapped && !s.Max).Select(of).ToList(), set.Key, out dx, out dy)) continue;
+                    foreach (var s in set) { s.X += dx; s.Y += dy; }
+                }
+                return res;
+            }
+            var then = new List<Mon>();
+            foreach (var p in screens.Split('|'))
+            {
+                int c = p.IndexOf(';'); var r = c < 0 ? null : Ints(p.Substring(0, c));
+                if (r != null && r[2] > 0 && r[3] > 0) then.Add(new Mon { Index = then.Count, X = r[0], Y = r[1], W = r[2], H = r[3], Dev = p.Substring(c + 1) });
+            }
+            foreach (var s in res)
+            {
+                var a = On(of(s), then); if (a == null) continue;
+                var m = (a.Dev == "" ? null : mons.FirstOrDefault(x => x.Dev == a.Dev)) ?? mons.FirstOrDefault(x => Of(x).SequenceEqual(Of(a)))
+                        ?? mons.Where(x => Alike(Of(x), Of(a)) >= 0.5).OrderByDescending(x => Alike(Of(x), Of(a))).FirstOrDefault();
+                if (m == null) continue;
+                var to = Map(of(s), Of(a), m);
+                s.X = to[0]; s.Y = to[1]; s.W = to[2]; s.H = to[3];
+            }
+            return res;
         }
     }
 
@@ -4905,6 +5153,7 @@ namespace Brinback
     {
         public long Handle; public string SessionId, Title, Process, Chat;
         public int X, Y, W, H, Z; public bool Min, Max, Snapped;
+        public Shot Copy() { return (Shot)MemberwiseClone(); }
     }
 
     class Step
@@ -4912,6 +5161,7 @@ namespace Brinback
         public string Id, At, What; public long Ms;
         public List<Shot> Wins = new List<Shot>();       // every window just before it - for the stacking order
         public List<long> Moved = new List<long>();      // the ones it moved
+        public string Screens;                           // the screens then: see Follow
         public string Groups;                            // the groups just before it, when it changed them
         // The groups it changed, by id (null in steps noted before 1.10: then all of them go back),
         // which of those were favourites, and whether the Organize areas changed too.
@@ -4921,7 +5171,7 @@ namespace Brinback
         public bool Auto;                                // noted by itself (the snap keeper), not something the person did
     }
 
-    class SavedLayout { public string Id, Name, Saved; public List<Shot> Wins = new List<Shot>(); }
+    class SavedLayout { public string Id, Name, Saved, Screens; public List<Shot> Wins = new List<Shot>(); }
 
     class GroupsPart { public List<Group> Groups = new List<Group>(); public List<string> Dismissed = new List<string>(); public Rules Rules = new Rules(); }
 
@@ -5066,7 +5316,7 @@ namespace Brinback
             var moved = before.Where(b => { Shot a; return after.TryGetValue(b.Handle, out a) && Differs(a, b); }).Select(b => b.Handle).ToList();
             bool changed = gb != ga;
             if (moved.Count == 0 && !changed && undoes == null) return null;
-            var st = new Step { What = what, Wins = before, Moved = moved, Groups = changed ? gb : null, Undoes = undoes };
+            var st = new Step { What = what, Wins = before, Moved = moved, Screens = Follow.Screens(Desk.Monitors()), Groups = changed ? gb : null, Undoes = undoes };
             if (changed)
             {
                 Tell(st, gb, ga);
@@ -5198,7 +5448,7 @@ namespace Brinback
             try
             {
                 if (s.Groups != null) left = PutGroups(s);
-                placed = Put(s.Wins, new HashSet<long>(s.Moved), out missing);
+                placed = Put(Follow.Shots(s.Wins, s.Screens), new HashSet<long>(s.Moved), out missing);
             }
             finally { depth--; }
             // Putting back a put-back is doing the step again.
@@ -5233,6 +5483,7 @@ namespace Brinback
             {
                 foreach (var g in p.Groups) if (g.Slots == null) g.Slots = new List<Slot>();
                 Store.Plain(p.Groups);
+                try { Follow.Go(p.Groups, Desk.Monitors()); } catch (Exception e) { Log.Write("screens: " + e.Message); }
                 var D = Store.D;
                 var ids = step.Changed ?? D.Groups.Select(g => g.Id).Union(p.Groups.Select(g => g.Id)).ToList();
                 var back = new HashSet<Group>(); List<Mon> mons = null; List<Win> open = null;
@@ -5389,7 +5640,7 @@ namespace Brinback
             {
                 Load();
                 F.Layouts.RemoveAll(l => string.Equals(l.Name, name, StringComparison.OrdinalIgnoreCase));
-                F.Layouts.Insert(0, new SavedLayout { Id = Store.NewId(), Name = name, Saved = DateTime.Now.ToString("dd MMM HH:mm"), Wins = shots });
+                F.Layouts.Insert(0, new SavedLayout { Id = Store.NewId(), Name = name, Saved = DateTime.Now.ToString("dd MMM HH:mm"), Wins = shots, Screens = Follow.Screens(Desk.Monitors()) });
                 Write();
             }
             Log.Write("history: saved layout '" + name + "' (" + shots.Count + " windows)");
@@ -5405,7 +5656,7 @@ namespace Brinback
             List<Shot> before = Capture(); string gb = GroupsNow();
             int placed, missing;
             depth++;
-            try { placed = Put(l.Wins, null, out missing); }
+            try { placed = Put(Follow.Shots(l.Wins, l.Screens), null, out missing); }
             finally { depth--; }
             var st = Note("Put back layout " + l.Name, before, gb, null, prior);
             if (st != null && ids != null) ids.Add(st.Id);
@@ -5662,6 +5913,12 @@ namespace Brinback
             return Math.Abs(w.X - s.X) < tx && Math.Abs(w.Y - s.Y) < ty && Math.Abs(w.W - s.W) < tx && Math.Abs(w.H - s.H) < ty;
         }
 
+        // On its screen with all four sides, give or take the frame Windows does not show.
+        static bool Inside(Slot s, Mon m)
+        {
+            return s.X + 7 >= m.WX - 12 && s.Y >= m.WY - 12 && s.X + s.W - 7 <= m.WX + m.WW + 12 && s.Y + s.H - 7 <= m.WY + m.WH + 12;
+        }
+
         // snapOnly: leave placement alone, only snap what sits in its place and is not snapped (used
         // by auto-restore, and when a group that was minimized comes to the front). Nobody asked to
         // deploy then: a window that is somewhere else was put there by the person, and stays there.
@@ -5710,7 +5967,7 @@ namespace Brinback
                         bool formed = SnapGroups.Form(members.Select(s => s.Window).ToList(), members.Select(s => SnapGroups.Rel(s.Slot, m)).ToList(), m, out why);
                         Thread.Sleep(300);
                         // The layout comes with its own widths: where the divider between them was moved, it goes back to there.
-                        if (formed) foreach (var s in members) if (!SnapGroups.InPlace(s.Window.Handle, s.Slot, m)) Desk.Place(s.Window.Handle, s.Slot.X, s.Slot.Y, s.Slot.W, s.Slot.H, false);
+                        if (formed) foreach (var s in members) if (!SnapGroups.InPlace(s.Window.Handle, s.Slot, m) && Inside(s.Slot, m)) Desk.Place(s.Window.Handle, s.Slot.X, s.Slot.Y, s.Slot.W, s.Slot.H, false);
                         int inPlace = 0;
                         foreach (var s in members)
                             if (SnapGroups.InPlace(s.Window.Handle, s.Slot, m)) { done.Add(s.Index); r.Snapped++; r.Placed++; inPlace++; }
@@ -7466,6 +7723,7 @@ namespace Brinback
                     return m == null ? Fail(404, "No such layout.") : Ok(m);
                 }
             }
+            Follow.Tick();
             if (Steps.ContainsKey(op)) return History.Around(Label(op, b), () => Act(op, b));
             return Act(op, b);
         }
@@ -9384,7 +9642,7 @@ namespace Brinback
             var auto = new AutoRestore();
             auto.Init();
             var tick = new System.Windows.Forms.Timer { Interval = 1500 };
-            tick.Tick += delegate { try { if (Store.Blocked) { Store.Retry(); if (Store.Blocked) return; auto.Init(); } Favourites.Retry(); auto.Tick(); } catch (Exception e) { Log.Write("auto: " + e.Message); } };
+            tick.Tick += delegate { try { if (Store.Blocked) { Store.Retry(); if (Store.Blocked) return; auto.Init(); } Favourites.Retry(); Follow.Tick(); auto.Tick(); } catch (Exception e) { Log.Write("auto: " + e.Message); } };
             tick.Start();
 
             var listener = new Thread(() => { while (true) { showEvent.WaitOne(); OnUi(OpenUi); } }) { IsBackground = true };
