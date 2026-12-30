@@ -194,9 +194,11 @@ other app's windows too.
   *Deploy* pulls a group together.
 - **ChatGPT comes back whole.** ChatGPT itself starts with one window, on the chat you used last.
   Brinback remembers every ChatGPT window you had open, in a group or not, and opens the missing
-  ones again when ChatGPT starts, or comes back from the tray: each chat in a window of its own, where it was, snapped next to
-  the same windows as before. It takes a few seconds per window and waits while you type. A window
-  you closed yourself stays closed. Not every chat can be opened again: a plain chat (not a
+  ones again when ChatGPT starts, or comes back from the tray: each chat in a window of its own,
+  where it was. They open all at once behind what you are doing, and the keyboard stays with you.
+  Snapping them next to the same windows as before takes a key press only Windows understands, so
+  that waits for the next pause of three seconds, stops when you go on, and is tried again. A
+  window you closed yourself stays closed. Not every chat can be opened again: a plain chat (not a
   session on this computer) only if it was opened in a window of its own. The switch *Reopen
   ChatGPT* at the top turns it off.
 - **Groups belong to their screen.** When Windows arranges your screens anew - another scaling, a
