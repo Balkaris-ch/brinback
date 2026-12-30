@@ -53,7 +53,7 @@ namespace Brinback
     // compares it with the tag of the latest release.
     static class AppInfo
     {
-        public const string Version = "1.10.2";
+        public const string Version = "1.11.0";
         public const string Repo = "Balkaris-ch/brinback";
     }
 
@@ -1062,7 +1062,7 @@ namespace Brinback
         }
 
         // A Store app (ChatGPT is one) cannot be started by its program file, only by its app id.
-        static string AppOf(uint pid)
+        internal static string AppOf(uint pid)
         {
             IntPtr h = N.OpenProcess(0x1000, false, pid);
             if (h == IntPtr.Zero) return null;
@@ -1587,15 +1587,40 @@ namespace Brinback
             return e == null ? null : e.FindFirst((TreeScope)4, Ua.CreatePropertyCondition(prop, value));      // descendants
         }
 
-        static string Read(long h)
+        static string Read(long h) { string url; return Read(h, out url); }
+        static string Read(long h, out string url)
         {
+            url = null;
             try
             {
                 var d = First(Ua.ElementFromHandle(new IntPtr(h)), 30003, 50030);                              // control type: document
-                return d == null ? null : (d.CurrentName ?? "").Trim();
+                if (d == null) return null;
+                url = d.GetCurrentPropertyValue(30045) as string;                                              // its value: the page's address
+                return (d.CurrentName ?? "").Trim();
             }
             catch (COMException) { return null; }
         }
+
+        // A chat opened in a window of its own has its route in that window's address: /local/<id> a session
+        // kept on this PC, /c/<id> a plain chat, /dots/<id> a Dot. The address stays when the person goes on
+        // to another chat in that window, so it counts only while the window shows the chat it began with.
+        static readonly Dictionary<long, KeyValuePair<string, string>> begun = new Dictionary<long, KeyValuePair<string, string>>();
+        static readonly Regex RouteRx = new Regex(@"^(/local/[0-9a-fA-F-]{36}|(/g/[A-Za-z0-9_-]{1,200})?/c/[A-Za-z0-9_-]{1,200}|/dots/[A-Za-z0-9_~-]{1,300})$");
+        public static string RouteIn(string url)
+        {
+            var m = Regex.Match(url ?? "", @"[?&]initialRoute=([^&#]+)");
+            if (!m.Success) return null;
+            string r = Uri.UnescapeDataString(m.Groups[1].Value).Split('?', '#')[0];
+            return RouteRx.IsMatch(r) ? r : null;
+        }
+        public static string RouteOf(Win w)
+        {
+            KeyValuePair<string, string> b;
+            lock (gate) return w.Chat != null && begun.TryGetValue(w.Handle, out b) && b.Value == w.Chat ? b.Key : null;
+        }
+
+        // ChatGPT is on this PC.
+        public static bool Here { get { try { return Directory.Exists(Home()); } catch { return false; } } }
 
         static void Look(List<long> hs)
         {
@@ -1603,10 +1628,14 @@ namespace Brinback
             {
                 foreach (var h in hs)
                 {
-                    string name = Read(h);
-                    lock (gate) { if (name != null) chats[h] = name == "ChatGPT" ? "" : name; }
+                    string url, name = Read(h, out url);
+                    lock (gate)
+                    {
+                        if (name != null) chats[h] = name == "ChatGPT" ? "" : name;
+                        if (!string.IsNullOrEmpty(name) && name != "ChatGPT" && !begun.ContainsKey(h)) begun[h] = new KeyValuePair<string, string>(RouteIn(url), name);
+                    }
                 }
-                lock (gate) foreach (var h in chats.Keys.Where(k => !N.IsWindow(new IntPtr(k))).ToList()) chats.Remove(h);
+                lock (gate) foreach (var h in chats.Keys.Where(k => !N.IsWindow(new IntPtr(k))).ToList()) { chats.Remove(h); begun.Remove(h); }
                 lookedAt = DateTime.Now;
             }
         }
@@ -1758,10 +1787,26 @@ namespace Brinback
 
         static IUIAutomationElement NewWindowItem(IUIAutomationElement root) { return First(root, 30005, "New Window"); }
 
-        static void Link(string url)
+        static void Link(string url, string app = null)
         {
             if (TestApp != null) Process.Start(TestApp, "\"" + url + "\"");
+            else if (app != null) { uint pid; ((IStarter)new Starter()).ActivateApplication(app, url, 0, out pid); }
             else Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
+        }
+
+        // Starts a Store app with an argument. A web address handed to Windows would open in the browser;
+        // handed to ChatGPT itself, it opens that chat.
+        [ComImport, Guid("2e941141-7f97-4756-ba1d-9decde894a3d"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+        interface IStarter { void ActivateApplication([MarshalAs(UnmanagedType.LPWStr)] string app, [MarshalAs(UnmanagedType.LPWStr)] string args, int options, out uint pid); }
+        [ComImport, Guid("45BA127D-10A8-46EA-8AB7-56EA9078943C")]
+        class Starter { }
+
+        // The address ChatGPT takes from outside for a chat that is not kept on this PC.
+        public static string UrlOf(string route)
+        {
+            if (route == null || !RouteRx.IsMatch(route)) return null;
+            if (route.StartsWith("/local/", StringComparison.Ordinal)) return "codex://threads/" + route.Substring(7);
+            return "https://chatgpt.com" + (route.StartsWith("/dots/", StringComparison.Ordinal) ? "/dots?id=" + route.Substring(6) : route);
         }
 
         // A new window on an empty chat, or null with the reason - for a chat that is not on this PC.
@@ -1799,16 +1844,63 @@ namespace Brinback
                     if (first == null) why = "ChatGPT was started, but did not show that session in time. It is in its sidebar.";
                     return first;
                 }
-                var fresh = NewWindow(open);
-                if (fresh == null) { why = "ChatGPT did not open a new window, so nothing was opened - it would have taken the place of a chat you have open."; return null; }
-                var hw = new IntPtr(fresh.Handle);
-                Until(6, () => Read(fresh.Handle) != null ? "" : null);              // its page is up
-                Snapper.Front(hw);
-                Thread.Sleep(700);
-                if (N.GetForegroundWindow() != hw) { why = "ChatGPT opened a new window, but it did not come to the front, so the session was not loaded into it. It is in the sidebar there."; return null; }
-                Link(url);
-                var got = Until(15, () => Windows(true).FirstOrDefault(w => w.Chat == info.Title));
-                if (got == null) why = "ChatGPT opened a new window, but did not show the session in it in time. It is in the sidebar there.";
+                return InOne(open, 0, info.Title, url, null, out why);
+            }
+        }
+
+        // The chat in a new window - or in this one, which is on an empty chat.
+        static Win InOne(List<Win> open, long into, string title, string url, string app, out string why)
+        {
+            why = null;
+            var fresh = into == 0 ? NewWindow(open) : open.FirstOrDefault(w => w.Handle == into);
+            if (fresh == null) { why = "ChatGPT did not open a new window, so nothing was opened - it would have taken the place of a chat you have open."; return null; }
+            var hw = new IntPtr(fresh.Handle);
+            Until(6, () => Read(fresh.Handle) != null ? "" : null);              // its page is up
+            Snapper.Front(hw);
+            Thread.Sleep(700);
+            if (N.GetForegroundWindow() != hw) { why = "ChatGPT opened a new window, but it did not come to the front, so the session was not loaded into it. It is in the sidebar there."; return null; }
+            Link(url, app);
+            var got = Until(15, () => Windows(true).FirstOrDefault(w => w.Chat == title));
+            if (got == null) why = "ChatGPT opened a new window, but did not show the session in it in time. It is in the sidebar there.";
+            return got;
+        }
+
+        // A chat that was open before ChatGPT started again, in a window of its own: see Comeback. empty: a
+        // window ChatGPT came with that nobody has used, or 0. A window made for nothing is closed again.
+        public static Win Back(Slot s, string route, long empty, out string why)
+        {
+            why = null;
+            lock (one)
+            {
+                Topics.Every.Fresh();
+                var info = IsKey(s.ChatKey) ? Topics.Every.Of(s.ChatKey) : null;
+                string title = info != null && !string.IsNullOrEmpty(info.Title) ? info.Title : s.Chat;
+                string url = info != null ? "codex://threads/" + s.ChatKey.Substring(Pre.Length) : UrlOf(route);
+                if (url == null) { why = "it is not kept on this PC"; return null; }
+                var open = Windows(true);
+                var there = open.FirstOrDefault(w => w.Chat == title);
+                if (there != null) return there;
+                if (open.Count == 0) { why = "ChatGPT was closed again"; return null; }
+                if (empty != 0)
+                {
+                    // Once it is in front it may go on to the chat it showed last by itself.
+                    Snapper.Front(new IntPtr(empty)); Thread.Sleep(1200);
+                    open = Windows(true);
+                    there = open.FirstOrDefault(w => w.Chat == title);
+                    if (there != null) return there;
+                    if (!open.Any(w => w.Handle == empty && w.Read && w.Chat == null)) empty = 0;
+                }
+                var before = new HashSet<long>(open.Select(w => w.Handle));
+                string app = url.StartsWith("https:", StringComparison.Ordinal) ? Reopen.AppOf(open[0].Pid) : null;
+                if (app == null && TestApp == null && url.StartsWith("https:", StringComparison.Ordinal)) { why = "ChatGPT could not be handed the chat"; return null; }
+                Win got = null;
+                try { got = InOne(open, empty, title, url, app, out why); }
+                catch (COMException e) { why = e.Message; }
+                if (got != null) return got;
+                // It shows a chat, only by another name than it had: it was asked for by its id, so that is the one.
+                var mine = Windows(true).Where(w => w.Handle == empty || !before.Contains(w.Handle)).ToList();
+                got = mine.FirstOrDefault(w => w.Chat != null);
+                if (got == null) foreach (var w in mine.Where(w => w.Handle != empty)) N.PostMessage(new IntPtr(w.Handle), 0x0010, IntPtr.Zero, IntPtr.Zero);      // WM_CLOSE
                 return got;
             }
         }
@@ -4433,6 +4525,7 @@ namespace Brinback
         public int Version = 2;
         public bool AutoRestore = true;
         public bool KeepSnaps = true;
+        public bool GptBack = true;     // ChatGPT's windows are opened again when it starts again: see Comeback
         // System-wide shortcut for All Claude to front; empty turns it off.
         public string ClaudeHotkey = "Ctrl+Alt+Shift+C";
         public List<Group> Groups = new List<Group>();
@@ -5081,7 +5174,7 @@ namespace Brinback
                     if (d.Dismissed != null) foreach (var s in d.Dismissed) if (!Store.D.Dismissed.Contains(s)) Store.D.Dismissed.Add(s);
                     if (newer)
                     {
-                        Store.D.AutoRestore = d.AutoRestore; Store.D.KeepSnaps = d.KeepSnaps;
+                        Store.D.AutoRestore = d.AutoRestore; Store.D.KeepSnaps = d.KeepSnaps; Store.D.GptBack = d.GptBack;
                         if (d.ClaudeHotkey != null) Store.D.ClaudeHotkey = d.ClaudeHotkey;
                     }
                     // Backups that only the private copy has come along too.
@@ -6707,6 +6800,252 @@ namespace Brinback
         }
     }
 
+    // When ChatGPT starts again it comes back with one window, on the chat used last. This does the rest:
+    // it remembers every ChatGPT window that is open - in a group or not - with the chat in it and its place,
+    // and when ChatGPT has started again it opens each one that is missing in a window of its own, puts it
+    // where it was, and snaps it again next to whatever it was snapped to.
+    // A window the person closes while others stay open is forgotten: only what was open to the end comes back.
+    static class Comeback
+    {
+        public class Was
+        {
+            public Slot At; public string Route; public bool Snap, Min;
+            [ScriptIgnore] public bool Back; [ScriptIgnore] public int Tries; [ScriptIgnore] public string Why;
+            [ScriptIgnore] public DateTime? Gone; [ScriptIgnore] public int[] Last, Shoved;
+        }
+        // Run: which start of ChatGPT this was - its process and when that began.
+        public class Kept { public string Run; public List<Was> Windows = new List<Was>(); }
+        class First { public DateTime At; public int X, Y; }
+
+        internal static Func<Win, string> TestRun = null; internal static Func<Was, Win> TestOpen = null; internal static Func<long, bool> TestShown = null; internal static double TestIdle = 60;
+        internal static readonly List<string> TestSnapped = new List<string>();
+
+        static string FilePath { get { return Path.Combine(Store.Dir, "chatgpt.json"); } }
+        static Kept kept; static bool dirty; static DateTime saved;
+        static List<Was> wanted; static string run; static DateTime from;              // while they come back
+        static bool away, tray;                                                        // no window of it is on screen; there was none before this start
+        static volatile bool working;
+        static readonly Dictionary<long, First> seen = new Dictionary<long, First>();
+        static readonly HashSet<long> used = new HashSet<long>();                      // the person clicked or typed there
+        static readonly List<Was> snap = new List<Was>(); static DateTime snapAt;
+        static string screens; static DateTime calm;
+
+        public static bool Active { get { return wanted != null; } }
+        // This window is looked after here: they are coming back, or it is one that has.
+        public static bool Did(long h) { return wanted != null || (kept != null && kept.Windows.Any(m => m.Back && m.At.Hwnd == h)); }
+        internal static void Forget() { kept = null; wanted = null; run = screens = null; dirty = working = away = tray = false; saved = calm = DateTime.MinValue; seen.Clear(); used.Clear(); snap.Clear(); }
+
+        // A window of ChatGPT that is not in the list, but open: on another virtual desktop. One it has hidden is closed.
+        static bool Shown(long h)
+        {
+            if (h == 0) return false;
+            if (Desk.TestWins != null) return TestShown != null && TestShown(h);
+            var hw = new IntPtr(h); uint pid;
+            if (!N.IsWindow(hw) || !N.IsWindowVisible(hw)) return false;
+            N.GetWindowThreadProcessId(hw, out pid);
+            try { using (var p = Process.GetProcessById((int)pid)) return p.ProcessName.Equals(ChatGpt.ProcessName, StringComparison.OrdinalIgnoreCase); } catch { return false; }
+        }
+
+        static double Idle() { return Desk.TestWins != null ? TestIdle : Snapper.IdleSeconds(); }
+
+        static bool Load()
+        {
+            try { if (File.Exists(FilePath)) kept = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Deserialize<Kept>(File.ReadAllText(FilePath)); }
+            catch (IOException e) { Log.Write("chatgpt: " + e.Message); return false; }        // held by another program: read again at the next tick
+            catch (Exception e) { Log.Write("chatgpt: " + e.Message); }
+            kept = kept ?? new Kept();
+            kept.Windows = (kept.Windows ?? new List<Was>()).Where(m => m != null && m.At != null && !string.IsNullOrEmpty(m.At.Chat)).ToList();
+            return true;
+        }
+
+        static void Save(DateTime now)
+        {
+            if (!dirty || (now - saved).TotalSeconds < 3) return;
+            saved = now; dirty = false;
+            try
+            {
+                string tmp = FilePath + ".tmp";
+                File.WriteAllText(tmp, new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Serialize(kept), new UTF8Encoding(false));
+                if (File.Exists(FilePath)) File.Replace(tmp, FilePath, null); else File.Move(tmp, FilePath);
+            }
+            catch (Exception e) { dirty = true; Log.Write("chatgpt: " + e.Message); }
+        }
+
+        static uint runPid; static string runIs;
+        static string RunOf(Win w)
+        {
+            if (Desk.TestWins != null) return TestRun == null ? null : TestRun(w);
+            if (w.Pid != 0 && w.Pid == runPid) return runIs;
+            try { using (var p = Process.GetProcessById((int)w.Pid)) { runIs = w.Pid + ":" + p.StartTime.ToUniversalTime().Ticks; runPid = w.Pid; return runIs; } }
+            catch { return null; }
+        }
+        static DateTime Began(string r) { long t; return long.TryParse(r.Substring(r.IndexOf(':') + 1), out t) ? new DateTime(t, DateTimeKind.Utc).ToLocalTime() : DateTime.MinValue; }
+
+        // Every tick, on the timer's thread, once the windows have their chats' names.
+        public static void Tick(List<Win> open, List<Mon> mons, DateTime now)
+        {
+            if (working || (kept == null && !Load())) return;
+            string at = Follow.Screens(mons);
+            if (at != screens) { if (screens != null) calm = now.AddSeconds(30); screens = at; }
+            var gpt = open.Where(w => w.IsChatGpt).ToList();
+            if (gpt.Count == 0)
+            {
+                // Closed: what it had open stays as it is. With its last window ChatGPT mostly only goes to the
+                // tray, and comes from there with one window too - so the next one counts as a start.
+                if (!kept.Windows.Any(m => Shown(m.At.Hwnd))) { away = true; wanted = null; runPid = 0; }
+                Save(now); return;
+            }
+            string r = RunOf(gpt.GroupBy(w => w.Pid).OrderByDescending(g => g.Count()).First().First());
+            if (r == null) return;
+            if (away || r != (wanted != null ? run : kept.Run)) Begin(r, now);
+            if (wanted != null) Bring(gpt, open, mons, now);
+            if (wanted == null) { Note(gpt, open, mons, now); Snapped(open, mons, now); }
+            Save(now);
+        }
+
+        static void Begin(string r, DateTime now)
+        {
+            bool on; lock (Store.Gate) on = Store.D.GptBack;
+            seen.Clear(); used.Clear(); snap.Clear(); wanted = null; run = r; tray = away; away = false;
+            // Started long before Brinback looked: the person has gone on since, and has what they want open.
+            if (!on || kept.Windows.Count == 0 || (!tray && (now - Began(r)).TotalMinutes > 10)) { kept.Run = r; kept.Windows.Clear(); dirty = true; return; }
+            from = now;
+            wanted = kept.Windows.OrderBy(m => m.At.Z).GroupBy(m => m.At.ChatKey ?? m.Route ?? m.At.Chat).Select(g => g.First()).ToList();
+            foreach (var m in wanted) { m.Back = false; m.Tries = 0; m.Why = null; m.At.Hwnd = 0; m.Gone = null; m.Last = m.Shoved = null; }
+            Log.Write("chatgpt: started again - it had " + wanted.Count + " chat window(s) open");
+        }
+
+        static void Bring(List<Win> gpt, List<Win> open, List<Mon> mons, DateTime now)
+        {
+            foreach (var w in gpt) if (!seen.ContainsKey(w.Handle)) seen[w.Handle] = new First { At = now, X = w.X, Y = w.Y };
+            ChatGpt.Name(open, 0, 2);
+            long fore = Desk.TestWins != null ? 0 : N.GetForegroundWindow().ToInt64();
+            if (seen.ContainsKey(fore) && Idle() < 1.6 && (now - seen[fore].At).TotalSeconds > 3) used.Add(fore);
+            // A window opens empty, its chat comes a moment later.
+            if (gpt.Any(w => w.Chat == null && (now - seen[w.Handle].At).TotalSeconds < 8)) return;
+            foreach (var w in gpt)
+            {
+                var m = wanted.FirstOrDefault(x => !x.Back && ChatGpt.Shows(x.At, w));
+                if (m == null) continue;
+                m.Back = true; m.At.Hwnd = w.Handle;
+                var f = seen[w.Handle];
+                if (Math.Abs(w.X - f.X) < 3 && Math.Abs(w.Y - f.Y) < 3) Put(m, w, mons);     // else the person has moved it
+            }
+            var missing = wanted.Where(m => !m.Back && m.Tries < 2).OrderBy(m => m.Tries).ThenByDescending(m => m.At.Z).ToList();
+            if (missing.Count == 0 || (now - from).TotalMinutes > 15) { Finish(now); return; }
+            // Opening one takes the keyboard for a few seconds: not while somebody is typing.
+            if ((now - from).TotalSeconds < 6 || Idle() < 1.5) return;
+            var blank = gpt.FirstOrDefault(w => w.Read && w.Chat == null && !used.Contains(w.Handle) && (seen[w.Handle].At - from).TotalSeconds < 5 && (tray || (from - Began(run)).TotalSeconds < 30));
+            var next = missing[0]; long empty = blank == null ? 0 : blank.Handle;
+            working = true;
+            if (Desk.TestWins != null) Open(next, empty); else ThreadPool.QueueUserWorkItem(delegate { Open(next, empty); });
+        }
+
+        // One window, on a thread of its own. Whatever had the keyboard gets it back.
+        static void Open(Was m, long empty)
+        {
+            try
+            {
+                lock (Layouts.DeployGate)
+                {
+                    Snapper.Busy = true;
+                    try
+                    {
+                        var front = Desk.TestWins != null ? IntPtr.Zero : N.GetForegroundWindow();
+                        string why = null;
+                        var w = Desk.TestWins != null ? TestOpen(m) : ChatGpt.Back(m.At, m.Route, empty, out why);
+                        if (w == null) { m.Tries++; m.Why = why; }
+                        else { m.Back = true; m.At.Hwnd = w.Handle; Put(m, w, Desk.Monitors()); }
+                        if (front != IntPtr.Zero && N.IsWindow(front) && !N.IsIconic(front) && N.GetForegroundWindow() != front) Snapper.Front(front);
+                    }
+                    finally { Snapper.Busy = false; }
+                }
+            }
+            catch (Exception e) { m.Tries++; m.Why = e.Message; Log.Write("chatgpt: " + e.Message); }
+            finally { working = false; }
+        }
+
+        static void Put(Was m, Win w, List<Mon> mons)
+        {
+            var s = m.At;
+            lock (Store.Gate) Follow.Go(new List<Group> { new Group { Slots = new List<Slot> { s } } }, mons);         // its screen may stand elsewhere now
+            int cx = s.X + s.W / 2, cy = s.Y + s.H / 2;
+            if (s.W <= 0 || !mons.Any(o => cx >= o.X && cx < o.X + o.W && cy >= o.Y && cy < o.Y + o.H)) return;        // no screen there now
+            Desk.Place(w.Handle, s.X, s.Y, s.W, s.H, s.Max);
+            if (m.Min) { if (Desk.TestWins != null) w.Min = true; else N.ShowWindow(new IntPtr(w.Handle), 7); }          // SW_SHOWMINNOACTIVE
+            else if (m.Snap && !s.Max) lock (snap) snap.Add(m);
+        }
+
+        static void Finish(DateTime now)
+        {
+            var lost = wanted.Where(m => !m.Back).ToList();
+            Log.Write("chatgpt: " + (wanted.Count - lost.Count) + " of " + wanted.Count + " window(s) are back" + string.Concat(lost.Select(m => " - one is not: " + (m.Why ?? "there was no quiet moment to open it"))));
+            if (lost.Count > 0 && Desk.TestWins == null)
+            {
+                string names = string.Join(", ", lost.Take(3).Select(m => UiFont.Plain(m.At.Chat))) + (lost.Count > 3 ? " and " + (lost.Count - 3) + " more" : "");
+                App.OnUi(() => { if (App.TrayIcon != null) App.TrayIcon.Say("ChatGPT is back", "Not opened again: " + names + ". Open it from ChatGPT's sidebar."); });
+            }
+            kept.Run = run; kept.Windows = wanted.Where(m => m.Back).ToList(); wanted = null; dirty = true; snapAt = now;
+        }
+
+        // Windows that were snapped: with their group where they are part of one - that has the Claude windows
+        // and all others next to them - and the rest each in its own place.
+        static void Snapped(List<Win> open, List<Mon> mons, DateTime now)
+        {
+            if (snap.Count == 0 || (now - snapAt).TotalSeconds < 4 || Idle() < 3) return;
+            var list = snap.Select(m => new { m, w = open.FirstOrDefault(o => o.Handle == m.At.Hwnd) }).Where(x => x.w != null && !x.w.Min && !x.w.Snapped).ToList();
+            snap.Clear();
+            List<Group> all; lock (Store.Gate) all = Store.D.Groups.ToList();
+            var todo = all.Where(g => g.Slots.Any(s => ChatGpt.Is(s) && list.Any(x => ChatGpt.Shows(s, x.w) && Layouts.AtHome(s, x.w, mons)))).ToList();
+            var rest = list.Where(x => !todo.Any(g => g.Slots.Any(s => ChatGpt.Is(s) && ChatGpt.Shows(s, x.w) && Layouts.AtHome(s, x.w, mons)))).ToList();
+            if (rest.Count > 0) todo.Add(new Group { Id = "last", Name = "ChatGPT windows where they were", Slots = rest.Select(x => { var s = x.m.At.Copy(); s.Title = x.w.Title; s.Z = x.w.Z; return s; }).ToList() });
+            if (Desk.TestWins != null) { TestSnapped.AddRange(todo.Select(g => g.Id)); return; }
+            if (todo.Count > 0) ThreadPool.QueueUserWorkItem(delegate { foreach (var g in todo) { try { Layouts.Deploy(g, true); } catch (Exception e) { Log.Write("chatgpt snap: " + e.Message); } } });
+        }
+
+        // What is open now.
+        static void Note(List<Win> gpt, List<Win> open, List<Mon> mons, DateTime now)
+        {
+            foreach (var w in gpt.Where(w => w.Chat != null))
+            {
+                var m = kept.Windows.FirstOrDefault(x => x.At.Hwnd == w.Handle) ?? kept.Windows.FirstOrDefault(x => !gpt.Any(o => o.Handle == x.At.Hwnd) && ChatGpt.Shows(x.At, w));
+                if (m == null)
+                {
+                    if (kept.Windows.Count >= 40) continue;
+                    m = new Was { At = new Slot { Process = w.Process, Title = w.Title } }; kept.Windows.Add(m);
+                }
+                m.At.Hwnd = w.Handle; m.Gone = null; m.At.Z = w.Z;
+                string chat = m.At.Chat, key = m.At.ChatKey, route = m.Route;
+                if (chat != w.Chat) { ChatGpt.Note(m.At, w); m.Route = null; }
+                else if (key == null) ChatGpt.Note(m.At, w);                              // a new session is known by its key only after a while
+                m.Route = ChatGpt.RouteOf(w) ?? m.Route;
+                if (m.At.ChatKey == null && m.Route != null && m.Route.StartsWith("/local/", StringComparison.Ordinal)) m.At.ChatKey = ChatGpt.Pre + m.Route.Substring(7);
+                if (chat != m.At.Chat || key != m.At.ChatKey || route != m.Route) dirty = true;
+
+                if (m.Min != w.Min) { m.Min = w.Min; dirty = true; }
+                if (w.Min) continue;                                                     // it comes back to where it was
+                var p = new[] { w.X, w.Y, w.W, w.H, w.Max ? 1 : 0 };
+                // The screens have only just changed: where Windows puts it then is not where the person had it.
+                if (now < calm && m.At.W > 0) { m.Shoved = p; m.Last = null; continue; }
+                if (m.Shoved != null) { if (p.SequenceEqual(m.Shoved)) continue; m.Shoved = null; }
+                bool rests = m.At.W <= 0 || (m.Last != null && p.SequenceEqual(m.Last));
+                m.Last = p;
+                if (!rests) continue;
+                if (m.Snap != w.Snapped) { m.Snap = w.Snapped; dirty = true; }
+                if (p.SequenceEqual(new[] { m.At.X, m.At.Y, m.At.W, m.At.H, m.At.Max ? 1 : 0 }) && m.At.Scr != null) continue;
+                m.At.X = w.X; m.At.Y = w.Y; m.At.W = w.W; m.At.H = w.H; m.At.Max = w.Max; m.At.Scr = null; dirty = true;
+                lock (Store.Gate) Follow.Stamp(new List<Group> { new Group { Slots = new List<Slot> { m.At } } }, mons);
+            }
+            foreach (var m in kept.Windows.Where(x => !gpt.Any(w => w.Handle == x.At.Hwnd && w.Chat != null)).ToList())
+            {
+                if (!gpt.Any(w => w.Handle == m.At.Hwnd) && Shown(m.At.Hwnd)) { m.Gone = null; continue; }
+                // Closed while others stay open: by the person. When ChatGPT closes, the last ones go within seconds.
+                if (m.Gone == null) m.Gone = now;
+                else if ((now - m.Gone.Value).TotalSeconds > 40) { kept.Windows.Remove(m); dirty = true; }
+            }
+        }
+    }
+
     // Puts windows back that come back by themselves: the PC was turned on, or Claude, ChatGPT or a
     // browser started again with all it had open. A window the person opens is never moved, and
     // neither is one that was moved: only Deploy does that.
@@ -6849,6 +7188,7 @@ namespace Brinback
                 else groups = Store.D.Groups.Where(g => g.Auto && g.Slots.Count > 0).ToList();
             }
             if (open.Any(w => w.IsChatGpt)) ChatGpt.Name(open, 0, 20);      // Places knows a ChatGPT window by its chat
+            try { Comeback.Tick(open, mons, now); } catch (Exception e) { Log.Write("chatgpt: " + e.Message); }
             foreach (var c in coming) if (!c.Value.Asked && Places.Ready) { c.Value.Before = Places.OpenBefore(c.Key, now); c.Value.Asked = true; }
             try { Places.Note(open, done, mons, now); } catch (Exception e) { Log.Write("places: " + e.Message); }
             if (groups.Count == 0)
@@ -6864,6 +7204,7 @@ namespace Brinback
             foreach (var w in open)
             {
                 if (done.Contains(w.Handle)) continue;
+                if (w.IsChatGpt && Comeback.Did(w.Handle)) { done.Add(w.Handle); pending.Remove(w.Handle); continue; }
                 // Opened by the person: it stays where it opens.
                 Coming with;
                 if (!back.TryGetValue(w.Handle, out with)) { done.Add(w.Handle); pending.Remove(w.Handle); continue; }
@@ -7612,7 +7953,7 @@ namespace Brinback
                             { "layout", inLayout.Contains(s.Index) },
                             { "zone", inLayout.Contains(s.Index) ? "layout" : Snapper.ZoneOf(s.Slot, mons) == Zone.None ? null : Snapper.ZoneOf(s.Slot, mons).ToString() } }).ToList() } });
                 }
-                res["settings"] = new Dictionary<string, object> { { "autoRestore", Store.D.AutoRestore }, { "startWithWindows", Startup.On }, { "keepSnaps", Store.D.KeepSnaps },
+                res["settings"] = new Dictionary<string, object> { { "autoRestore", Store.D.AutoRestore }, { "startWithWindows", Startup.On }, { "keepSnaps", Store.D.KeepSnaps }, { "gptBack", Store.D.GptBack }, { "gptHere", ChatGpt.Here || wins.Any(w => w.IsChatGpt) },
                     { "hotkey", Hotkey.Me != null ? Hotkey.Me.Current : null }, { "hotkeyProblem", Hotkey.Me != null ? Hotkey.Me.Problem : null } };
             }
             res["groups"] = groups;
@@ -8774,6 +9115,7 @@ namespace Brinback
                     if (key == "autoRestore") { lock (Store.Gate) { Store.D.AutoRestore = on; Store.Save(); } return Ok(on ? "Windows that come back when the PC or their app starts again go to where they were. One you open yourself is never moved." : "Auto-restore is off. Deploy groups by hand."); }
                     if (key == "startWithWindows") { Startup.Set(on); return Ok(on ? "Brinback starts with Windows." : "Brinback no longer starts with Windows."); }
                     if (key == "keepSnaps") { lock (Store.Gate) { Store.D.KeepSnaps = on; Store.Save(); } return Ok(on ? "Snap groups you make in Windows are kept, and come back after a restart." : "Snap groups are no longer kept automatically."); }
+                    if (key == "gptBack") { lock (Store.Gate) { Store.D.GptBack = on; Store.Save(); } return Ok(on ? "When ChatGPT starts again, Brinback opens every chat window that was open, where it was." : "ChatGPT's windows are no longer opened again when it starts."); }
                     return Fail(400, "Unknown setting.");
                 }
                 case "selfUpdate":

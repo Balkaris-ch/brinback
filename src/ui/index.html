@@ -59,7 +59,8 @@
   .pulse.off { background: var(--mute-3); animation: none; }
   @keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(37,247,22,.45); } 70% { box-shadow: 0 0 0 7px rgba(37,247,22,0); } 100% { box-shadow: 0 0 0 0 rgba(37,247,22,0); } }
 
-  .switch { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+  .switch { display: flex; align-items: center; gap: 10px; cursor: pointer; white-space: nowrap; }
+  @media (max-width: 1500px) { header { gap: 14px; } .switch { gap: 7px; } .switch .cap { letter-spacing: .04em; } }
   .switch .track { width: 28px; height: 16px; border: 1px solid var(--line-3); border-radius: 16px; position: relative; transition: .2s; }
   .switch .track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--mute-2); transition: .2s; }
   .switch.on .track { border-color: var(--signal); }
@@ -530,6 +531,7 @@
     <div class="live"><span class="pulse" id="pulse"></span><span class="cap" id="liveLabel">Live</span></div>
     <div class="switch" id="swAuto" title="When the PC or an app starts again and its windows come back, put those of your groups where they were. A window you open yourself is never moved."><span class="track"></span><span class="cap">Auto-restore</span></div>
     <div class="switch" id="swSnap" title="Windows forgets snap groups when it restarts. Keep them as groups, so they come back."><span class="track"></span><span class="cap">Keep snap groups</span></div>
+    <div class="switch" id="swGpt" style="display:none" title="ChatGPT comes back with only one window when it starts again. Brinback opens every other chat window that was open, each where it was."><span class="track"></span><span class="cap">Reopen ChatGPT</span></div>
     <div class="switch" id="swStart"><span class="track"></span><span class="cap" id="swStartLabel">Start with Windows</span></div>
   </header>
 
@@ -551,7 +553,7 @@
         <div class="spacer"></div>
         <div class="swrap"><input class="search" id="search" placeholder="Search name or topic  ( / )" autocomplete="off" spellcheck="false"><div class="sres" id="sres"></div></div>
         <div class="seg" id="filter" title="Which windows to show"><button data-f="all">All</button><button data-f="grouped">Grouped</button><button data-f="loose">Not grouped</button><button data-f="working" title="Sessions Claude is working in right now - in a turn, or with a background workflow or agent running - each with the rest of its group">Working</button></div>
-        <div class="seg" id="scope"><button data-s="claude">Claude</button><button data-s="all">All apps</button></div>
+        <div class="seg" id="scope"><button data-s="claude" title="Only Claude's windows">Claude</button><button data-s="gpt" title="Only ChatGPT's windows">GPT</button><button data-s="all" title="The windows of every app">All apps</button></div>
         <div class="seg scrs" id="scrs" style="display:none"></div>
         <div class="seg" id="zoom" title="With a group or layout selected: show only its screens, larger"><button data-z="fit">Zoom</button><button data-z="all">All screens</button></div>
         <div class="showbar" id="showbar"></div>
@@ -700,8 +702,11 @@ setInterval(() => { if (!document.hidden && !pop && !marq && !drag && !document.
 document.addEventListener("visibilitychange", () => { if (!document.hidden) load(); });
 
 // ------------------------------------------------------------------ helpers
-const winsInScope = () => S.windows.filter(w => scope === "all" || w.claude || (shown && shown.hs.has(w.h)));
-const detectedInScope = () => scope === "all" ? S.detectedAll : S.detected;
+const isGpt = process => /^chatgpt$/i.test(process || "");
+const inScope = w => scope === "all" || (scope === "gpt" ? isGpt(w.process) : w.claude);
+const winsInScope = () => S.windows.filter(w => inScope(w) || (shown && shown.hs.has(w.h)));
+// With GPT: every layout that has a ChatGPT window in it, whatever it sits next to.
+const detectedInScope = () => scope === "all" ? S.detectedAll : scope === "gpt" ? (S.detectedAll || []).filter(d => (d.snap && d.snap.length ? d.snap : d.handles || []).some(h => isGpt((winByH(h) || {}).process))) : S.detected;
 const monName = i => (S.monitors.find(m => m.i === i) || {}).name || "Off screen";
 const winByH = h => S.windows.find(w => w.h === h);
 const plural = (n, a, b) => n + " " + (n === 1 ? a : (b || a + "s"));
@@ -788,6 +793,8 @@ function render() {
   $("#swSnap").style.display = isMac() ? "none" : "";
   $("#access").classList.toggle("show", isMac() && S.trusted === false);
   $("#swSnap").classList.toggle("on", !!S.settings.keepSnaps);
+  $("#swGpt").style.display = S.settings.gptHere ? "" : "none";
+  $("#swGpt").classList.toggle("on", !!S.settings.gptBack);
   $("#pulse").classList.toggle("off", !S.settings.autoRestore);
   $("#liveLabel").textContent = S.settings.autoRestore ? "Watching" : "Paused";
   document.querySelectorAll("#scope button").forEach(b => b.classList.toggle("on", b.dataset.s === scope));
@@ -876,7 +883,7 @@ function renderDetected() {
   const mem = membership();
   $("#dCount").textContent = ds.length || "";
   if (!ds.length) {
-    setHTML(el, '<div style="padding:0 22px 16px" class="hint">No screen has two or more ' + (scope === "all" ? "" : "Claude ") + 'windows on it right now.</div>');
+    setHTML(el, '<div style="padding:0 22px 16px" class="hint">No screen has two or more ' + (scope === "all" ? "" : scope === "gpt" ? "windows with ChatGPT among them" : "Claude windows") + (scope === "all" ? "windows" : "") + ' on it right now.</div>');
     return;
   }
   const per = {}, nth = {};
@@ -1081,9 +1088,9 @@ function monLayers(m, wins, mem, hidden) {
   // A group's tab sits on the screen it belongs to - where its saved places are - and counts
   // those places, the same as opening it shows. Before 1.7.5 it went by where its windows
   // happened to be, so a tab could say 2 and the open group 3.
-  const claudeSlot = sl => sl.open ? !!(winByH(sl.h) || {}).claude : /claude/i.test(sl.process || "");
+  const slotInScope = sl => scope === "all" || (sl.open ? inScope(winByH(sl.h) || {}) : scope === "gpt" ? isGpt(sl.process) : /claude/i.test(sl.process || ""));
   for (const gr of S.groups) {
-    const mine = gr.slots.filter(sl => sl.mon === m.i && (scope === "all" || claudeSlot(sl)));
+    const mine = gr.slots.filter(sl => sl.mon === m.i && slotInScope(sl));
     if (!mine.length) continue;
     const ws = mine.filter(sl => sl.open).map(sl => winByH(sl.h)).filter(w => w && !w.min && w.mon === m.i);
     const sel = view.kind === "group" && view.id === gr.id;
@@ -1094,8 +1101,8 @@ function monLayers(m, wins, mem, hidden) {
   for (const d of (S.detectedAll || [])) {
     const hs = d.snap || [];
     if (d.mon !== m.i || hs.length < 2 || hs.every(h => mem.has(h))) continue;
-    const ws = hs.map(winByH).filter(w => w && (scope === "all" || w.claude));
-    if (ws.length < 2) continue;
+    const ws = hs.map(winByH).filter(w => w && inScope(w));
+    if (ws.length < (scope === "gpt" ? 1 : 2)) continue;
     out.push({ t: "d", key: d.key, name: "Snap group", n: ws.length, z: Math.min(...ws.map(w => w.z)), behind: !!d.hidden, unsaved: true });
   }
   // In a fixed order - the order of your group list - so a tab never jumps when you click it or
@@ -1172,7 +1179,7 @@ function renderStage() {
       for (const sl of gr.slots) {
         let r = null;
         if (fromSlots) { if (sl.mon === m.i) { const v = slotVis(sl); r = inCard(cd, s, v.x, v.y, v.w, v.h); } }
-        else if (sl.open) { const w = winByH(sl.h); if (w && !w.min && w.mon === m.i && (scope === "all" || w.claude)) r = inCard(cd, s, w.vx, w.vy, w.vw, w.vh); }
+        else if (sl.open) { const w = winByH(sl.h); if (w && !w.min && w.mon === m.i && inScope(w)) r = inCard(cd, s, w.vx, w.vy, w.vw, w.vh); }
         if (r) rs.push(r);
       }
       if (!rs.length) continue;
@@ -1183,7 +1190,7 @@ function renderStage() {
     for (const d of (S.detectedAll || [])) {
       const hs = d.snap || [];
       if (d.mon !== m.i || hs.length < 2 || hs.every(h => mem.has(h))) continue;
-      const rs = hs.map(winByH).filter(w => w && (scope === "all" || w.claude)).map(w => inCard(cd, s, w.vx, w.vy, w.vw, w.vh)).filter(Boolean);
+      const rs = hs.map(winByH).filter(w => w && inScope(w)).map(w => inCard(cd, s, w.vx, w.vy, w.vw, w.vh)).filter(Boolean);
       if (rs.length < 2) continue;
       const on = activeDet.has(d.key);
       const u = unionOutline(frame(rs));
@@ -1408,7 +1415,7 @@ function renderDetail() {
               '<span class="meta">' + esc(monName(w.mon)) + '</span>' + said +
               '<button class="x fr" data-front="' + w.h + '" title="Bring to front">' + ICON_FRONT + '</button></div>';
           }).join("") + '</div>'
-        : shown ? '' : '<p class="hint" style="margin-top:16px">' + (query ? 'No window matches <b>' + esc(query) + '</b>.' : filter === "loose" ? 'Every window is in a group.' : filter === "working" ? 'Claude is not working in any open session right now.' : 'Nothing here.') + '</p>') +
+        : shown ? '' : '<p class="hint" style="margin-top:16px">' + (query ? 'No window matches <b>' + esc(query) + '</b>.' : filter === "loose" ? 'Every window is in a group.' : filter === "working" ? (scope === "gpt" ? 'Working shows Claude sessions only - Brinback cannot see when ChatGPT is busy.' : 'Claude is not working in any open session right now.') : scope === "gpt" ? 'No ChatGPT window is open right now.' : 'Nothing here.') + '</p>') +
       (shown && shown.closed.length ? '<div class="cap" style="margin:18px 0 4px">Not open</div><div class="wl">' + shown.closed.map((c, i) => '<div class="wrow" style="cursor:default"><span></span><span class="name">' + esc(c.title) + '</span><span class="meta">' + esc(c.app || "") + '</span><span class="st s">' +
         esc([c.folder, ago(c.active)].filter(Boolean).join(" \u00b7 ")) + '</span><button class="btn" style="height:26px;padding:0 10px" data-topen="' + i + '">Open</button></div>').join("") + '</div>' : '') +
       '<p class="hint" style="margin-top:14px">Tick windows here, click them on the map or drag a box around them there (Ctrl or Shift adds to what is picked) - across any screens - then arrange them, save them as a group or add them to one. ' +
@@ -2225,6 +2232,7 @@ $("#scope").addEventListener("click", e => {
 
 $("#backAll").addEventListener("click", () => { screenZoom = null; backToAll(); });
 $("#swAuto").addEventListener("click", () => run("setting", { key: "autoRestore", value: !S.settings.autoRestore }));
+$("#swGpt").addEventListener("click", () => run("setting", { key: "gptBack", value: !S.settings.gptBack }));
 $("#swStart").addEventListener("click", () => run("setting", { key: "startWithWindows", value: !S.settings.startWithWindows }));
 $("#grantAccess").addEventListener("click", () => run("openAccessibility"));
 $("#update").addEventListener("click", () => { shownUpdateError = null; run("selfUpdate").catch(() => {}); });

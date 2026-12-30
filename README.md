@@ -47,7 +47,8 @@ other app's windows too.
   a frame that follows its windows exactly - and every window carries an icon: two stacked frames
   for grouped, one dashed frame for not grouped. A window that merely sits between two members
   stays outside the layer.
-- **Filter and search.** *All*, *Grouped*, *Not grouped*, and a search box (press `/`). Windows
+- **Filter and search.** *All*, *Grouped*, *Not grouped*, *Working*, each for *Claude*, *GPT* or
+  *All apps*, and a search box (press `/`). Windows
   that do not match go quiet on the map, and the list under it shows exactly the ones that do -
   with the screen each is on and the group it belongs to. Tick them there or on the map.
 - **Saves any set, or adds to one.** Pick windows straight off the map or the list, across as
@@ -191,6 +192,13 @@ other app's windows too.
   open yourself stays where it opens, also while the others are still coming back: only what was
   open before is put back. One you moved stays where you put it, after the next restart too. Only
   *Deploy* pulls a group together.
+- **ChatGPT comes back whole.** ChatGPT itself starts with one window, on the chat you used last.
+  Brinback remembers every ChatGPT window you had open, in a group or not, and opens the missing
+  ones again when ChatGPT starts, or comes back from the tray: each chat in a window of its own, where it was, snapped next to
+  the same windows as before. It takes a few seconds per window and waits while you type. A window
+  you closed yourself stays closed. Not every chat can be opened again: a plain chat (not a
+  session on this computer) only if it was opened in a window of its own. The switch *Reopen
+  ChatGPT* at the top turns it off.
 - **Groups belong to their screen.** When Windows arranges your screens anew - another scaling, a
   screen dragged in Settings, one more plugged in - the groups, saved layouts and *Undo* go along
   with the screen they were made on.
@@ -315,7 +323,8 @@ What is different on a Mac:
 - It reads window titles and positions, and the Claude desktop app's `session-popouts.json`
   (session id and title only). It moves windows only when you ask it to, or when auto-restore
   puts back what comes back after a restart. Where the windows of your groups were last, and
-  which of them were open, is kept in %APPDATA%/Brinback/places.json.
+  which of them were open, is kept in %APPDATA%/Brinback/places.json, and which ChatGPT chats were
+  open in windows (name, id and place) in chatgpt.json next to it.
 
 ## How it works
 
